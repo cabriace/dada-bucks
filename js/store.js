@@ -185,13 +185,22 @@
     var codeRes = await sb.rpc('generate_linking_code');
     if (codeRes.error) return fail(errMsg(codeRes.error, 'Could not create a linking code.'));
 
-    var famRes = await sb.from('families')
-      .insert({ linking_code: codeRes.data }).select().single();
-    if (famRes.error) return fail(errMsg(famRes.error, 'Could not create your family.'));
+    // NOTE: no .select() on this insert. PostgREST reads the new row back
+    // under the families SELECT policy (id = current_family_id()), but the
+    // founding parent has no profile yet, so current_family_id() is null
+    // and the read-back is denied — Postgres then reports the whole insert
+    // as "new row violates row-level security policy for table families".
+    // Instead, look the id up through the security-definer code RPC.
+    var insRes = await sb.from('families').insert({ linking_code: codeRes.data });
+    if (insRes.error) return fail(errMsg(insRes.error, 'Could not create your family.'));
+
+    var idRes = await sb.rpc('family_id_for_code', { p_code: codeRes.data });
+    if (idRes.error || !idRes.data) return fail('Could not create your family.');
+    var familyId = idRes.data;
 
     var profRes = await sb.from('profiles').insert({
       id: user.id,
-      family_id: famRes.data.id,
+      family_id: familyId,
       role: role,
       display_name: nameFromEmail(user.email),
       phone: phone || null,
@@ -199,7 +208,7 @@
     });
     if (profRes.error) return fail(errMsg(profRes.error, 'Could not save your profile.'));
 
-    var seeded = await seedFamily(famRes.data.id);
+    var seeded = await seedFamily(familyId);
     if (!seeded.ok) return seeded;
     ctx = null; // force a fresh context load
     return { ok: true, code: codeRes.data };
