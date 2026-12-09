@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dada Bucks — Kids</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <!-- CHILD VIEW — requires a signed-in, parent-confirmed child
+       (js/kid.js bounces anyone else to index.html, where a pending
+       child sees the waiting screen). 3 sections only:
+       💰 My Bucks · 🛒 Shop · 😀 Me.
+       There are deliberately NO parent controls, NO settings and NO
+       strike controls anywhere in this page. Earning happens on the
+       parent page; spending here only creates a request a grown-up
+       must approve. All rules live in js/store.js. -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="logo-chip" href="index.html">Dada Bucks</a>
+      <div style="display:flex; align-items:center; gap:10px;">
+        <span class="topbar-tag" id="whoami">Kids</span>
+        <button class="btn btn-small" id="sign-out">Sign out</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <nav class="tabs kid-tabs" id="tabs" aria-label="Kid sections"></nav>
+    <section id="view"></section>
+  </main>
+
+  <div id="toast-root"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="js/config.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/kid.js"></script>
+</body>
+</html>

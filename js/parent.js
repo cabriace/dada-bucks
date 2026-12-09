@@ -1,0 +1,588 @@
+/**
+ * Dada Bucks — Parent view logic (js/parent.js)
+ * ---------------------------------------------------------------------------
+ * Rendering + event handling ONLY. Every rule (vault cap, daily maxes,
+ * strike forfeit, request locking…) is enforced in js/store.js — this
+ * file just calls Store.* and shows the result.
+ *
+ * Requires a signed-in parent/co-parent: boot() bounces anyone else to
+ * index.html. Data comes from Supabase via the Store; refresh() reloads
+ * the snapshot for the currently selected child plus the family's
+ * pending spend requests and pending child link requests, then renders.
+ * Realtime updates (Store.subscribe) and window focus both re-refresh,
+ * so a request a child sends from their iPad appears here on its own.
+ *
+ * Sections: Home · Earn · Requests · Settings
+ */
+(function () {
+  'use strict';
+
+  var TABS = [
+    { id: 'home', label: 'Home' },
+    { id: 'earn', label: 'Earn' },
+    { id: 'requests', label: 'Requests' },
+    { id: 'settings', label: 'Settings' }
+  ];
+  var activeTab = 'home';
+
+  var CTX = null;        // Store context (user, profile, family, children)
+  var S = null;          // snapshot for the selected child (Store.loadSnapshot)
+  var PENDING = [];      // family-wide pending spend requests
+  var LINKS = [];        // family-wide pending child link requests
+  var refreshing = false;
+
+  var tabsEl = document.getElementById('tabs');
+  var viewEl = document.getElementById('view');
+  var switcherEl = document.getElementById('child-switcher');
+
+  function currentChildId() { return CTX ? CTX.currentChildId : null; }
+
+  /* ------------------------------------------------------------ utilities */
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function fmtTime(ts) {
+    var d = new Date(ts);
+    return d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' · ' +
+           d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  }
+
+  function toast(msg) {
+    var root = document.getElementById('toast-root');
+    root.innerHTML = '<div class="toast animate-pop">' + esc(msg) + '</div>';
+    clearTimeout(toast._t);
+    toast._t = setTimeout(function () { root.innerHTML = ''; }, 2600);
+  }
+
+  function strikeBadges(strikes) {
+    var html = '<div class="strikes">';
+    for (var i = 0; i < Store.MAX_STRIKES; i++) {
+      html += '<div class="strike-badge' + (i < strikes ? ' filled' : '') + '">' + (i < strikes ? '✕' : (i + 1)) + '</div>';
+    }
+    return html + '</div>';
+  }
+
+  function txListHtml(transactions) {
+    if (!transactions.length) return '<p class="muted">No transactions yet.</p>';
+    return '<div class="tx-list">' + transactions.map(function (tx) {
+      var plus = tx.amount >= 0;
+      return '<div class="tx-row">' +
+        '<div class="tx-label">' + esc(tx.label) + '<div class="tx-when">' + fmtTime(tx.ts) + '</div></div>' +
+        '<div class="tx-amt ' + (plus ? 'plus' : 'minus') + '">' + (plus ? '+' : '−') + Math.abs(tx.amount) + ' DB</div>' +
+        '</div>';
+    }).join('') + '</div>';
+  }
+
+  /* --------------------------------------------------------------- refresh */
+  async function refresh() {
+    if (refreshing || !CTX) return;
+    refreshing = true;
+    try {
+      var childId = currentChildId();
+      var results = await Promise.all([
+        childId ? Store.loadSnapshot(childId) : Promise.resolve(null),
+        Store.listPendingRequests(),
+        Store.listPendingChildren()
+      ]);
+      S = results[0];
+      PENDING = results[1];
+      LINKS = results[2];
+      render();
+    } catch (e) {
+      toast(e.message || 'Could not load — check your connection.');
+    } finally {
+      refreshing = false;
+    }
+  }
+
+  /* ------------------------------------------------------------ tab shell */
+  function renderSwitcher() {
+    if (!CTX || CTX.children.length <= 1) { switcherEl.innerHTML = ''; return; }
+    switcherEl.innerHTML =
+      '<div class="tabs" style="margin-bottom:0;">' +
+      CTX.children.map(function (c) {
+        return '<button class="tab' + (c.id === currentChildId() ? ' active' : '') + '" data-child="' + c.id + '">' +
+          esc(c.avatar || '😀') + ' ' + esc(c.display_name || 'Kid') + '</button>';
+      }).join('') + '</div>';
+    switcherEl.querySelectorAll('[data-child]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        Store.setCurrentChild(btn.getAttribute('data-child'));
+        refresh();
+      });
+    });
+  }
+
+  function renderTabs() {
+    tabsEl.innerHTML = TABS.map(function (t) {
+      var badge = '';
+      if (t.id === 'requests' && PENDING.length) badge = '<span class="badge">' + PENDING.length + '</span>';
+      if (t.id === 'settings' && LINKS.length) badge = '<span class="badge">' + LINKS.length + '</span>';
+      return '<button class="tab' + (activeTab === t.id ? ' active' : '') + '" data-tab="' + t.id + '">' +
+        t.label + badge + '</button>';
+    }).join('');
+    tabsEl.querySelectorAll('[data-tab]').forEach(function (btn) {
+      btn.addEventListener('click', function () { activeTab = btn.getAttribute('data-tab'); render(); });
+    });
+  }
+
+  function render() {
+    renderSwitcher();
+    renderTabs();
+    viewEl.classList.remove('animate-slide-in');
+    void viewEl.offsetWidth; // restart the slide-in animation
+    viewEl.classList.add('animate-slide-in');
+    if (activeTab === 'home') renderHome();
+    else if (activeTab === 'earn') renderEarn();
+    else if (activeTab === 'requests') renderRequests();
+    else renderSettings();
+  }
+
+  function noChildYet() {
+    return '<div class="card card-cream" style="text-align:center; padding:36px 20px;">' +
+      '<div style="font-size:52px;">🧒</div>' +
+      '<div class="card-title">No kids linked yet</div>' +
+      '<p class="muted">Share your family linking code — <strong style="color:#1A1A2E;">' +
+      esc((CTX.family && CTX.family.linking_code) || '••••••') +
+      '</strong> — with your child. They sign up with it, you say yes in Settings, and their Bucks appear here.</p></div>';
+  }
+
+  function linksBanner() {
+    if (!LINKS.length) return '';
+    return '<div class="card card-pink" style="margin-bottom:16px;">' +
+      '<div class="label">Waiting for you</div>' +
+      '<div class="card-title">' + LINKS.length + (LINKS.length === 1 ? ' child wants' : ' children want') + ' to join!</div>' +
+      '<p class="muted">' + LINKS.map(function (c) { return esc(c.display_name || 'A child'); }).join(', ') +
+      ' signed up with your linking code. Say yes (or no) in Settings.</p>' +
+      '<button class="btn btn-primary" id="go-links">Review →</button></div>';
+  }
+
+  /* ------------------------------------------------------------- HOME */
+  function renderHome() {
+    var banner = linksBanner();
+    if (!S) {
+      viewEl.innerHTML = '<h2 class="section-title" style="color:#fff; margin-bottom:16px;">Today at a glance</h2>' +
+        banner + noChildYet();
+      wireBanner();
+      return;
+    }
+
+    var first = PENDING[0];
+    var pendingCard = first
+      ? '<div class="card card-pink"><div class="label">Waiting for you</div>' +
+        '<div class="card-title">' + PENDING.length + (PENDING.length === 1 ? ' spend request' : ' spend requests') + '</div>' +
+        '<p class="muted">' + esc(first.childAvatar) + ' ' + esc(first.childName) + ' wants to spend ' + first.total + ' DB.</p>' +
+        '<button class="btn btn-primary" id="go-requests">Review →</button></div>'
+      : '<div class="card"><div class="label">Spend requests</div>' +
+        '<div class="card-title">All caught up ✅</div>' +
+        '<p class="muted">No requests waiting.</p></div>';
+
+    viewEl.innerHTML =
+      '<h2 class="section-title" style="color:#fff; margin-bottom:16px;">Today at a glance</h2>' +
+      banner +
+      '<div class="grid">' +
+        '<div class="card card-cream">' +
+          '<div class="label">🏦 The Vault</div>' +
+          '<div class="big-number" style="font-size:56px;">' + S.vault + ' <span style="font-size:22px;">DB</span></div>' +
+          '<div class="progress" style="margin-top:10px;"><div class="progress-fill" style="width:' + (S.vault / Store.VAULT_CAP * 100) + '%;"></div></div>' +
+          '<p class="muted" style="margin:8px 0 0;">Max ' + Store.VAULT_CAP + ' Dada Bucks</p>' +
+        '</div>' +
+        '<div class="card card-cyan">' +
+          '<div class="label">' + esc(S.child.avatar) + ' ' + esc(S.child.name) + '’s Bucks</div>' +
+          '<div class="big-number" style="font-size:56px;">' + S.childBalance + ' <span style="font-size:22px;">DB</span></div>' +
+          '<p class="muted" style="margin:8px 0 0;">Earned today: <strong style="color:#1A1A2E;">' + S.day.earnedToday + ' DB</strong></p>' +
+        '</div>' +
+      '</div>' +
+      '<div class="stack" style="margin-top:16px;">' +
+        '<div class="card">' +
+          '<div class="label">Strikes today — ' + esc(S.child.name) + '</div>' +
+          '<div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin-top:8px;">' +
+            strikeBadges(S.day.strikes) +
+            '<span class="muted">' + S.day.strikes + ' of ' + Store.MAX_STRIKES + '</span>' +
+          '</div>' +
+          (S.day.forfeited
+            ? '<p style="font-weight:800; color:#dc2626; margin:12px 0 0;">Strike 3 — today’s earnings were forfeited and earning is paused. Reset strikes to start fresh.</p>'
+            : '<p class="muted" style="margin:12px 0 0;">Careful: strike 3 forfeits ALL of today’s earnings.</p>') +
+          '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:14px;">' +
+            '<button class="btn btn-coral" id="btn-strike" ' + (S.day.strikes >= Store.MAX_STRIKES ? 'disabled' : '') + '>Add a strike</button>' +
+            '<button class="btn" id="btn-strike-reset">Reset strikes</button>' +
+          '</div>' +
+        '</div>' +
+        pendingCard +
+      '</div>';
+
+    wireBanner();
+    document.getElementById('btn-strike').addEventListener('click', async function () {
+      var r = await Store.addStrike(currentChildId());
+      if (!r.ok) { toast(r.reason); return; }
+      if (r.forfeitedAmount > 0) toast('Strike 3! ' + r.forfeitedAmount + ' DB went back to the vault.');
+      else if (r.strikes >= Store.MAX_STRIKES) toast('Strike 3! Earning is paused for today.');
+      else toast('Strike ' + r.strikes + ' of ' + Store.MAX_STRIKES + '.');
+      refresh();
+    });
+    document.getElementById('btn-strike-reset').addEventListener('click', async function () {
+      await Store.resetStrikes(currentChildId());
+      toast('Strikes reset. Fresh start! 🌈');
+      refresh();
+    });
+    var go = document.getElementById('go-requests');
+    if (go) go.addEventListener('click', function () { activeTab = 'requests'; render(); });
+  }
+
+  function wireBanner() {
+    var b = document.getElementById('go-links');
+    if (b) b.addEventListener('click', function () { activeTab = 'settings'; render(); });
+  }
+
+  /* ------------------------------------------------------------- EARN */
+  function renderEarn() {
+    if (!S) {
+      viewEl.innerHTML = '<h2 class="section-title" style="color:#fff; margin-bottom:16px;">Earn 🌟</h2>' + noChildYet();
+      return;
+    }
+    var paused = S.day.forfeited || S.day.strikes >= Store.MAX_STRIKES;
+    var cards = S.tasks.map(function (t) {
+      var count = S.progress.counts[t.id] || 0;
+      var done = count >= t.max;
+      var dots = '';
+      for (var i = 0; i < t.max; i++) dots += '<span class="dot' + (i < count ? ' filled' : '') + '"></span>';
+      return '<div class="card task-card">' +
+        '<div class="task-icon">' + esc(t.icon) + '</div>' +
+        '<div class="task-main">' +
+          '<div class="task-name">' + esc(t.name) + '</div>' +
+          '<div class="task-meta">+' + t.payout + ' DB · max ' + t.max + '/day · ' + count + ' of ' + t.max + ' done</div>' +
+          '<div class="dots" style="margin-top:6px;">' + dots + '</div>' +
+        '</div>' +
+        '<div class="task-actions">' +
+          '<button class="stepper-btn minus" data-undo="' + t.id + '" ' + (count <= 0 ? 'disabled' : '') + ' aria-label="Undo">−</button>' +
+          '<button class="stepper-btn" data-earn="' + t.id + '" ' + (done || paused ? 'disabled' : '') + ' aria-label="Complete task">+</button>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+
+    viewEl.innerHTML =
+      '<h2 class="section-title" style="color:#fff; margin-bottom:6px;">Earn 🌟</h2>' +
+      '<p class="white-text" style="font-weight:700; margin:0 0 16px;">Tap + when ' + esc(S.child.name) + ' finishes a job. Bucks come out of the vault.</p>' +
+      (paused ? '<div class="card card-pink" style="margin-bottom:16px;"><strong>⏸️ Earning is paused</strong> — 3 strikes today. Reset strikes on the Home tab to start again.</div>' : '') +
+      '<div class="stack">' + cards + '</div>';
+
+    viewEl.querySelectorAll('[data-earn]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        var r = await Store.earn(currentChildId(), btn.getAttribute('data-earn'));
+        if (!r.ok) toast(r.reason); else toast('+' + r.payout + ' DB earned! 🎉');
+        refresh();
+      });
+    });
+    viewEl.querySelectorAll('[data-undo]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        var r = await Store.unearn(currentChildId(), btn.getAttribute('data-undo'));
+        if (!r.ok) toast(r.reason); else toast('Undone.');
+        refresh();
+      });
+    });
+  }
+
+  /* ---------------------------------------------------------- REQUESTS */
+  function requestCard(req) {
+    var lines = req.lines.map(function (l) {
+      return '<div class="chip"><span style="font-size:26px;">' + esc(l.icon) + '</span>' +
+        '<div style="flex:1;"><strong>' + esc(l.name) + '</strong>' +
+        '<div class="task-meta">' + l.qty + ' × ' + l.unitPrice + ' DB (' + esc(l.unit) + ')</div></div>' +
+        '<strong>' + l.lineTotal + ' DB</strong></div>';
+    }).join('');
+
+    return '<div class="card card-cream">' +
+      '<div class="label">' + esc(req.childAvatar) + ' ' + esc(req.childName) + ' would like…</div>' +
+      '<p class="muted" style="margin:4px 0 14px;">Asked ' + fmtTime(req.createdAt) + '</p>' +
+      '<div class="stack" style="gap:10px;">' + lines + '</div>' +
+      '<div style="display:flex; justify-content:space-between; align-items:center; margin-top:16px;">' +
+        '<span class="label">Total</span>' +
+        '<span class="big-number" style="font-size:32px;">' + req.total + ' DB</span>' +
+      '</div>' +
+      '<p class="muted">Approving sends these Bucks back to the vault.</p>' +
+      '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:8px;">' +
+        '<button class="btn btn-success btn-big" data-approve="' + req.id + '" style="flex:1;">✅ Approve</button>' +
+        '<button class="btn btn-danger btn-big" data-deny="' + req.id + '" style="flex:1;">❌ Deny</button>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function renderRequests() {
+    if (!PENDING.length) {
+      viewEl.innerHTML =
+        '<h2 class="section-title" style="color:#fff; margin-bottom:16px;">Requests 📬</h2>' +
+        '<div class="card" style="text-align:center; padding:36px 20px;">' +
+          '<div style="font-size:52px;">📭</div>' +
+          '<div class="card-title">Nothing waiting</div>' +
+          '<p class="muted">When a child asks to spend Bucks, the request shows up here.</p>' +
+        '</div>';
+      return;
+    }
+    viewEl.innerHTML =
+      '<h2 class="section-title" style="color:#fff; margin-bottom:16px;">Requests 📬</h2>' +
+      '<div class="stack">' + PENDING.map(requestCard).join('') + '</div>';
+
+    viewEl.querySelectorAll('[data-approve]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        var r = await Store.approveRequest(btn.getAttribute('data-approve'));
+        toast(r.ok ? 'Approved! ' + r.total + ' DB back in the vault. 🪙' : r.reason);
+        refresh();
+      });
+    });
+    viewEl.querySelectorAll('[data-deny]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        var r = await Store.denyRequest(btn.getAttribute('data-deny'));
+        toast(r.ok ? 'Request denied — no Bucks moved.' : r.reason);
+        refresh();
+      });
+    });
+  }
+
+  /* ---------------------------------------------------------- SETTINGS */
+  function renderSettings() {
+    var linkRows = LINKS.length
+      ? LINKS.map(function (c) {
+          return '<div class="chip" style="flex-wrap:wrap;">' +
+            '<span style="font-size:30px;">' + esc(c.avatar || '😀') + '</span>' +
+            '<div style="flex:1; min-width:140px;"><strong>' + esc(c.display_name || 'A child') + '</strong>' +
+            '<div class="task-meta">Signed up ' + fmtTime(new Date(c.created_at).getTime()) + '</div></div>' +
+            '<button class="btn btn-small btn-success" data-confirm="' + c.id + '">✅ Say yes</button>' +
+            '<button class="btn btn-small btn-danger" data-decline="' + c.id + '">❌ No</button>' +
+          '</div>';
+        }).join('')
+      : '<p class="muted">No children waiting right now. When a child signs up with your linking code, they’ll appear here for your yes.</p>';
+
+    var familyCard =
+      '<div class="card card-yellow">' +
+        '<div class="card-title">Your family</div>' +
+        '<div class="label" style="margin-top:10px;">Linking code — share it with your kids &amp; co-parents</div>' +
+        '<div class="big-number" style="font-size:44px; letter-spacing:0.12em; margin-top:4px;">' +
+          esc((CTX.family && CTX.family.linking_code) || '••••••') + '</div>' +
+        '<p class="muted" style="margin:8px 0 0;">Signed in as ' + esc(CTX.profile.display_name || '') +
+          ' (' + (CTX.profile.role === 'coparent' ? 'Co-Parent' : 'Parent') + ').</p>' +
+      '</div>';
+
+    var linksCard =
+      '<div class="card card-pink">' +
+        '<div class="card-title">Link requests</div>' +
+        '<p class="muted">Children who signed up with your code wait here until you say yes.</p>' +
+        '<div class="stack" style="gap:10px;">' + linkRows + '</div>' +
+      '</div>';
+
+    if (!S) {
+      viewEl.innerHTML =
+        '<h2 class="section-title" style="color:#fff; margin-bottom:16px;">Settings ⚙️</h2>' +
+        '<div class="stack">' + familyCard + linksCard + '</div>';
+      wireLinkButtons();
+      return;
+    }
+
+    var taskRows = S.tasks.map(function (t) {
+      return '<div class="chip" style="flex-wrap:wrap;">' +
+        '<span style="font-size:26px;">' + esc(t.icon) + '</span>' +
+        '<input class="input" style="flex:1; min-width:150px;" value="' + esc(t.name) + '" data-tf="name" data-id="' + t.id + '" aria-label="Task name">' +
+        '<label class="field"><span class="label">Icon</span><input class="input num" style="width:64px;" value="' + esc(t.icon) + '" data-tf="icon" data-id="' + t.id + '"></label>' +
+        '<label class="field"><span class="label">Payout DB</span><input class="input num" type="number" min="1" value="' + t.payout + '" data-tf="payout" data-id="' + t.id + '"></label>' +
+        '<label class="field"><span class="label">Max / day</span><input class="input num" type="number" min="1" value="' + t.max + '" data-tf="max" data-id="' + t.id + '"></label>' +
+        '<button class="btn btn-small btn-primary" data-tsave="' + t.id + '">Save</button>' +
+        '<button class="btn btn-small btn-danger" data-tdel="' + t.id + '">Delete</button>' +
+      '</div>';
+    }).join('');
+
+    var itemRows = S.spendItems.map(function (it) {
+      return '<div class="chip" style="flex-wrap:wrap;">' +
+        '<span style="font-size:26px;">' + esc(it.icon) + '</span>' +
+        '<input class="input" style="flex:1; min-width:150px;" value="' + esc(it.name) + '" data-sf="name" data-id="' + it.id + '" aria-label="Treat name">' +
+        '<label class="field"><span class="label">Icon</span><input class="input num" style="width:64px;" value="' + esc(it.icon) + '" data-sf="icon" data-id="' + it.id + '"></label>' +
+        '<label class="field"><span class="label">Price DB</span><input class="input num" type="number" min="1" value="' + it.price + '" data-sf="price" data-id="' + it.id + '"></label>' +
+        '<label class="field"><span class="label">Unit</span><input class="input" style="width:110px;" value="' + esc(it.unit) + '" data-sf="unit" data-id="' + it.id + '"></label>' +
+        '<label class="field"><span class="label">Max qty</span><input class="input num" type="number" min="1" placeholder="—" value="' + (it.maxQty == null ? '' : it.maxQty) + '" data-sf="maxQty" data-id="' + it.id + '"></label>' +
+        '<button class="btn btn-small btn-primary" data-ssave="' + it.id + '">Save</button>' +
+        '<button class="btn btn-small btn-danger" data-sdel="' + it.id + '">Delete</button>' +
+      '</div>';
+    }).join('');
+
+    viewEl.innerHTML =
+      '<h2 class="section-title" style="color:#fff; margin-bottom:16px;">Settings ⚙️</h2>' +
+      '<div class="stack">' +
+
+      familyCard +
+      linksCard +
+
+      '<div class="card">' +
+        '<div class="card-title">Strikes — ' + esc(S.child.name) + '</div>' +
+        '<div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin:10px 0;">' +
+          strikeBadges(S.day.strikes) +
+          '<span class="muted">' + S.day.strikes + ' of ' + Store.MAX_STRIKES + ' today</span>' +
+        '</div>' +
+        '<button class="btn" id="btn-strike-reset-2">Reset today’s strikes</button>' +
+      '</div>' +
+
+      '<div class="card card-cream">' +
+        '<div class="card-title">Tasks &amp; payouts</div>' +
+        '<p class="muted">Change what a job pays and how often it can be done each day.</p>' +
+        '<div class="stack" style="gap:10px;">' + taskRows + '</div>' +
+        '<div class="chip" style="flex-wrap:wrap; margin-top:12px; background:#FFF6D6;">' +
+          '<input class="input" style="flex:1; min-width:150px;" id="nt-name" placeholder="New task name">' +
+          '<input class="input num" style="width:64px;" id="nt-icon" placeholder="⭐" maxlength="4">' +
+          '<input class="input num" type="number" min="1" id="nt-payout" placeholder="DB">' +
+          '<input class="input num" type="number" min="1" id="nt-max" placeholder="Max">' +
+          '<button class="btn btn-small btn-success" id="nt-add">+ Add task</button>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="card card-cyan">' +
+        '<div class="card-title">Shop treats</div>' +
+        '<p class="muted">Change treat prices, or add new ones.</p>' +
+        '<div class="stack" style="gap:10px;">' + itemRows + '</div>' +
+        '<div class="chip" style="flex-wrap:wrap; margin-top:12px; background:#A6EFFF;">' +
+          '<input class="input" style="flex:1; min-width:150px;" id="ns-name" placeholder="New treat name">' +
+          '<input class="input num" style="width:64px;" id="ns-icon" placeholder="🎁" maxlength="4">' +
+          '<input class="input num" type="number" min="1" id="ns-price" placeholder="DB">' +
+          '<input class="input" style="width:110px;" id="ns-unit" placeholder="each">' +
+          '<button class="btn btn-small btn-success" id="ns-add">+ Add treat</button>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="card">' +
+        '<div class="card-title">Transaction history — ' + esc(S.child.name) + '</div>' +
+        '<div style="margin-top:12px;">' + txListHtml(S.transactions) + '</div>' +
+      '</div>' +
+
+      '<div class="card card-pink">' +
+        '<div class="card-title">Start over</div>' +
+        '<p class="muted">Put the vault back to full (1000 DB), every child’s stash to 0, and clear requests, progress and history. Tasks, treats and accounts stay.</p>' +
+        '<button class="btn btn-danger" id="btn-reset-all">Reset Bucks &amp; history</button>' +
+      '</div>' +
+
+      '</div>';
+
+    wireLinkButtons();
+
+    document.getElementById('btn-strike-reset-2').addEventListener('click', async function () {
+      await Store.resetStrikes(currentChildId());
+      toast('Strikes reset. Fresh start! 🌈');
+      refresh();
+    });
+
+    // Task row save/delete
+    viewEl.querySelectorAll('[data-tsave]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        var id = btn.getAttribute('data-tsave');
+        var patch = {};
+        viewEl.querySelectorAll('[data-tf][data-id="' + id + '"]').forEach(function (inp) {
+          var f = inp.getAttribute('data-tf');
+          patch[f] = (f === 'payout' || f === 'max') ? Number(inp.value) : inp.value;
+        });
+        var r = await Store.updateTask(id, patch);
+        toast(r.ok ? 'Task saved.' : r.reason);
+        refresh();
+      });
+    });
+    viewEl.querySelectorAll('[data-tdel]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        if (confirm('Delete this task?')) { await Store.deleteTask(btn.getAttribute('data-tdel')); refresh(); }
+      });
+    });
+    document.getElementById('nt-add').addEventListener('click', async function () {
+      var r = await Store.addTask(
+        document.getElementById('nt-name').value,
+        document.getElementById('nt-icon').value,
+        document.getElementById('nt-payout').value,
+        document.getElementById('nt-max').value
+      );
+      toast(r.ok ? 'Task added! ⭐' : r.reason);
+      if (r.ok) refresh();
+    });
+
+    // Spend item row save/delete
+    viewEl.querySelectorAll('[data-ssave]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        var id = btn.getAttribute('data-ssave');
+        var patch = {};
+        viewEl.querySelectorAll('[data-sf][data-id="' + id + '"]').forEach(function (inp) {
+          var f = inp.getAttribute('data-sf');
+          if (f === 'price') patch[f] = Number(inp.value);
+          else if (f === 'maxQty') patch[f] = inp.value === '' ? '' : Number(inp.value);
+          else patch[f] = inp.value;
+        });
+        var r = await Store.updateSpendItem(id, patch);
+        toast(r.ok ? 'Treat saved.' : r.reason);
+        refresh();
+      });
+    });
+    viewEl.querySelectorAll('[data-sdel]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        if (confirm('Delete this treat?')) { await Store.deleteSpendItem(btn.getAttribute('data-sdel')); refresh(); }
+      });
+    });
+    document.getElementById('ns-add').addEventListener('click', async function () {
+      var r = await Store.addSpendItem(
+        document.getElementById('ns-name').value,
+        document.getElementById('ns-icon').value,
+        document.getElementById('ns-price').value,
+        document.getElementById('ns-unit').value || 'each',
+        null
+      );
+      toast(r.ok ? 'Treat added! 🎁' : r.reason);
+      if (r.ok) refresh();
+    });
+
+    document.getElementById('btn-reset-all').addEventListener('click', async function () {
+      if (confirm('Reset the Bucks? The vault goes back to 1000 DB, every child’s stash to 0, and history is cleared.')) {
+        await Store.resetEconomy();
+        toast('Fresh start! Vault is full again.');
+        refresh();
+      }
+    });
+  }
+
+  function wireLinkButtons() {
+    viewEl.querySelectorAll('[data-confirm]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        var r = await Store.confirmChild(btn.getAttribute('data-confirm'));
+        if (!r.ok) { toast(r.reason); return; }
+        // Reload the context so the newly confirmed child joins the switcher.
+        CTX = await Store.loadContext();
+        toast('Linked! Their Bucks are open. 🎉');
+        refresh();
+      });
+    });
+    viewEl.querySelectorAll('[data-decline]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        if (!confirm('Decline this link request? The child will not be able to use Dada Bucks.')) return;
+        var r = await Store.declineChild(btn.getAttribute('data-decline'));
+        toast(r.ok ? 'Link request declined.' : r.reason);
+        refresh();
+      });
+    });
+  }
+
+  /* --------------------------------------------------------------- boot */
+  async function boot() {
+    var session = await Store.getSession();
+    if (!session) { window.location.replace('index.html'); return; }
+    CTX = await Store.loadContext();
+    if (!CTX || !CTX.profile) { window.location.replace('index.html'); return; }
+    if (CTX.profile.role === 'child') { window.location.replace('kid.html'); return; }
+
+    document.getElementById('whoami').textContent =
+      'Hi, ' + (CTX.profile.display_name || 'Grown-up');
+    document.getElementById('sign-out').addEventListener('click', async function () {
+      await Store.signOut();
+      window.location.replace('index.html');
+    });
+
+    await refresh();
+    Store.subscribe(function () { refresh(); });
+    window.addEventListener('focus', function () { refresh(); });
+  }
+
+  boot().catch(function (e) {
+    viewEl.innerHTML = '<div class="card card-pink" style="text-align:center; padding:36px 20px;">' +
+      '<div class="card-title">Hmm, that didn’t load</div>' +
+      '<p class="muted">' + esc(e.message || 'Something went wrong.') + '</p></div>';
+  });
+})();

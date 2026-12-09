@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dada Bucks — Grown-ups</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <!-- PARENT VIEW — requires a signed-in parent/co-parent (js/parent.js
+       bounces anyone else to index.html). 4 sections (tabs):
+       Home (dashboard) · Earn (task tracker) · Requests (approvals) ·
+       Settings (manage tasks/treats, strikes, link requests, history).
+       All rules live in js/store.js; this page only renders + calls it. -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="logo-chip" href="index.html">Dada Bucks</a>
+      <div style="display:flex; align-items:center; gap:10px;">
+        <span class="topbar-tag" id="whoami">Grown-ups</span>
+        <button class="btn btn-small" id="sign-out">Sign out</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div id="child-switcher"></div>
+    <nav class="tabs" id="tabs" aria-label="Parent sections"></nav>
+    <section id="view"></section>
+  </main>
+
+  <div id="toast-root"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="js/config.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/parent.js"></script>
+</body>
+</html>
