@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dada Bucks</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <!-- ENTRY / ONBOARDING — rendered by js/auth.js:
+       · signed-in users are routed by role (grown-ups → parent.html,
+         active kids → kid.html, pending kids → the waiting screen);
+       · signed-out visitors pick "I'm a Parent" / "I'm a Child" and
+         sign in or sign up (parent creates a family + linking code,
+         co-parents & kids join with that code, kids start pending).
+       All account rules live in js/store.js; this page only renders. -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <span class="logo-chip">Dada Bucks</span>
+      <span class="topbar-tag">100% pretend bucks!</span>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section id="view">
+      <p class="empty-note animate-pop">Loading… 🪙</p>
+    </section>
+
+    <p class="hero-sub" style="margin-top:28px; font-size:14px;">
+      No real money. No banks. Just Dada Bucks. 💛
+    </p>
+  </main>
+
+  <div id="toast-root"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="js/config.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/auth.js"></script>
+</body>
+</html>
