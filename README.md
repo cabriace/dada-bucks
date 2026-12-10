@@ -37,13 +37,52 @@ success). After running it, hard-refresh the app on each device.
 (The older `migration-2026-12-09-savings.sql` is only for databases
 created before Savings existed; `schema.sql` already includes it.)
 
-### 2. Turn OFF email confirmation
+### 2. Email confirmation + reset codes (dashboard steps — Cesar's to flip)
 
-**Dashboard → Authentication → Providers → Email → "Confirm email" → OFF**,
-then Save. The product spec says no identity verification, so accounts
-should work the moment they're created. (The app still behaves politely
-if this is left on: sign-up shows a "check your email" screen, and after
-confirming, a one-time "finish setup" screen completes onboarding.)
+The client supports **sign-up confirmation by emailed 6-digit code** and
+**password reset by emailed code** (the reset link keeps working too).
+They only activate when the Supabase dashboard is set up for them.
+**Do these in order** — templates/SMTP first, confirmation last — or new
+sign-ups will wait for codes that never arrive. Existing accounts
+(including Sophia's) are unaffected either way.
+
+1. **Custom SMTP** (needed for real delivery): Dashboard →
+   **Authentication → Emails → SMTP Settings** → enable custom SMTP with
+   a provider (free tiers exist, e.g. Resend/Brevo/SES; needs an account
+   + a sending domain with SPF/DKIM DNS records). Supabase's built-in
+   sender only delivers to the project's own team addresses, max
+   2 emails/hour — fine for testing with your own email, not for users.
+2. **URL configuration**: Dashboard → **Authentication → URL
+   Configuration** → Site URL `https://cabriace.github.io/dada-bucks/`,
+   and add redirect URL `https://cabriace.github.io/dada-bucks/index.html`.
+3. **Email templates must include the code**: Dashboard →
+   **Authentication → Email Templates**. In **Confirm signup**, make the
+   body include the token, e.g.:
+
+   ```html
+   <h2>Welcome to Dada Bucks! 🪙</h2>
+   <p>Your confirmation code is:</p>
+   <p style="font-size:32px; letter-spacing:6px;"><strong>{{ .Token }}</strong></p>
+   <p>Type it into Dada Bucks to finish creating your account.</p>
+   ```
+
+   In **Reset password**, likewise:
+
+   ```html
+   <h2>Reset your Dada Bucks password 🔑</h2>
+   <p>Your password-reset code is:</p>
+   <p style="font-size:32px; letter-spacing:6px;"><strong>{{ .Token }}</strong></p>
+   <p>Type it into Dada Bucks with your new password. Didn't ask for this? Ignore this email.</p>
+   ```
+
+   (Keeping the default `{{ .ConfirmationURL }}` link in the templates
+   as well is fine — both paths work.)
+4. **Turn confirmation ON**: Dashboard → **Authentication → Providers →
+   Email → "Confirm email" → ON**, then Save. From then on, every new
+   sign-up (parent, co-parent, child) pauses for the emailed code, then
+   onboarding finishes automatically. **Kids will need access to that
+   email inbox** for the code — a parent-managed address/alias works.
+   Until this is flipped, sign-up works exactly as before with no code.
 
 That's it — the project URL and publishable key are already baked into
 `js/config.js`. The publishable key is safe in client code: RLS does the
@@ -71,16 +110,18 @@ Supabase JS client loaded from CDN.
 | Step | What happens |
 |------|--------------|
 | **Landing page** | Logged-out visitors see what Dada Bucks is, with **Sign in** and **Create account**. Signed-in users skip it entirely and land on their dashboard. Sign-out returns to the landing page. |
-| **Sign-in** | ONE email + password form for everyone (with a forgot-password link); the app routes by role: grown-ups → `parent.html`, confirmed kids → `kid.html`, pending kids → the waiting screen. |
+| **Sign-in** | ONE email + password form for everyone (with a forgot-password link); the app routes by role: grown-ups → `parent.html`, confirmed kids → `kid.html`, pending members → the waiting screen. |
 | **Parent sign-up** | Create account → "I'm a Parent" → name + email + password (8+ characters, typed twice) + optional phone. Creates a **family**, generates its **linking code** (8 characters for new families), seeds the starter tasks/treats and a full 1000 DB vault. The code is shown BIG on the success screen — and lives in Settings afterwards, where a grown-up can also rotate it (old code stops working immediately). |
-| **Co-Parent sign-up** | Name + email + password + the family's linking code → joins that family as a grown-up, active immediately. |
+| **Co-Parent sign-up** | Name + email + password + the family's linking code → **pending** until the **family admin** (the founding parent) says yes in Settings → Link requests. A leaked code alone grants nothing; pending co-parents see only a waiting screen. |
 | **Child sign-up** | Create account → "I'm a Child" → name + avatar + email + password (8+, typed twice) + the parent linking code → profile created in that family as **pending**. The child sees a "a grown-up needs to say yes" screen and cannot use the app yet. |
-| **Parent confirms** | Pending children appear in **Settings → Link requests** (and as a banner on Home). **Say yes** → profile becomes active + a child stash (0 DB) is created. **No** → the profile row is deleted. |
-| **Forgot password** | Sign-in form → "Forgot password?" → reset link emailed → lands back on `index.html` to set a new password. The form always answers the same way, so it can't probe which emails have accounts. |
+| **Confirming members** | Pending children AND co-parents appear in **Settings → Link requests** (badged Child / Co-Parent; banner on Home). Children need any grown-up's yes; co-parents need the **admin's** yes. **Say yes** → active (+ child stash created for kids). **No** → profile row deleted; they would need the code and another yes to re-apply. |
+| **Email confirmation code** | If Confirm email is ON in the dashboard (setup step 2), sign-up pauses at "type the 6-digit code we emailed you" (with resend), then onboarding finishes automatically. If OFF, no code screen. |
+| **Forgot password** | Sign-in form → "Forgot password?" → emailed 6-digit code → type code + new password. The reset **link** also still works. The form always answers the same way, so it can't probe which emails have accounts. |
 | **Email change** | Settings → Account & security (grown-ups) / Me → My account (kids): current email shown, new email + confirmation link(s) by email; the address changes only once clicked. |
-| **Delete account** | Grown-up Settings → Account & security → Danger zone (password re-check + type DELETE). Refused while other family members are linked to a founding parent, or while kids would be left with no grown-up. A grown-up can also remove a child account (Settings → Linked children); the child's Bucks return to the vault. No delete button on the kid page. Both need the Dec 10 security migration. |
+| **Family members / remove** | Settings → **Family members** lists everyone with Admin / Co-Parent / Child badges. Grown-ups can remove a child (Bucks return to the vault); the **admin** can also remove a co-parent — both permanently delete that account (password re-check + type DELETE), then offer to rotate the linking code since they knew it. Built for the leaked-code / accepted-by-mistake case. Needs the Dec 10 security migration; fails plainly before it. |
+| **Delete account** | Grown-up Settings → Account & security → Danger zone (password re-check + type DELETE). Refused while other family members are linked to a founding parent, or while kids would be left with no grown-up. No delete button on the kid page. Needs the Dec 10 security migration. |
 
-Notes on declining: deleting the profile is the whole block. The child's
+Notes on declining: deleting the profile is the whole block. The declined person's
 Supabase *auth account* still exists (deleting it would need an admin
 API), so if they sign in again they land on "finish setup" and would need
 the linking code to re-apply — a grown-up still has to say yes.
@@ -89,8 +130,8 @@ the linking code to re-apply — a grown-up still has to say yes.
 
 | Page          | Who it's for | What's in it |
 |---------------|--------------|--------------|
-| `index.html`  | Everyone     | Landing page (logged-out) + entry/onboarding: single sign-in form, forgot-password + recovery, Create account → role question ("I'm a Parent" / "I'm a Child") → sign-up, linking-code + waiting success screens, finish-setup fallback. Signed-in users skip the landing page. |
-| `parent.html` | Grown-ups    | **Home** (vault + child stash + savings, today's earnings, strikes, pending requests, link-request banner) · **Earn** (task tracker with + / −) · **Requests** (approve / deny spends from any child) · **Settings** (family linking code, link requests, my-profile editor, vault max editor, manage tasks & treats, reset strikes, transaction history). A **Managing** dropdown at the top picks which child you're looking at (all children share the one family linking code). |
+| `index.html`  | Everyone     | Landing page (logged-out) + entry/onboarding: single sign-in form, forgot-password by emailed code (+ recovery link), email-confirmation code screen, Create account → role question ("I'm a Parent" / "I'm a Child") → sign-up, linking-code + waiting success screens, finish-setup fallback. Signed-in users skip the landing page. |
+| `parent.html` | Grown-ups    | **Home** (vault + child stash + savings, today's earnings, strikes, pending requests, link-request banner) · **Earn** (task tracker with + / −) · **Requests** (approve / deny spends from any child) · **Settings** (family linking code + rotate, link requests, family members + remove, my-profile editor, account & security, vault max editor, manage tasks & treats, reset strikes, transaction history). A **Managing** dropdown at the top picks which child you're looking at (all children share the one family linking code). |
 | `kid.html`    | Kids only    | **💰 My Bucks** (giant balance + a savings card that taps through to…) · **🛒 Shop** (build a treat request) · **🐷 Savings** (savings balance, how interest grows, the 100→+1/day ladder, move Bucks in/out) · **😀 Me** (profile editor: name + avatar, balance, history) |
 
 Both app pages require a signed-in session of the right role and bounce
@@ -163,8 +204,15 @@ parent/coparent/child, display name, avatar, phone, link_status) ·
 
 **Target state (after the Dec 10, 2026 migration is run):**
 
+- **Family admin model:** the founding parent is the admin. Co-parents
+  join pending and need the admin's yes; children need any grown-up's.
+  The admin can remove a co-parent account entirely
+  (`dada_remove_coparent`); grown-ups can remove a child. Removal
+  deletes the auth account (not just unlinking), and the UI then offers
+  to rotate the linking code.
 - Row Level Security is enabled on **every** table and is **role-aware**:
-  a pending child can read only their own profile; an active child reads
+  a pending member (child or co-parent) can read only their own profile;
+  an active child reads
   only their own state/requests/history plus the family catalog and
   vault; the linking code and the family profile list (including phone
   numbers) are grown-up-only; anonymous users see nothing.
@@ -172,7 +220,8 @@ parent/coparent/child, display name, avatar, phone, link_status) ·
   that check the caller's role server-side and run as single Postgres
   transactions with row locks — earn/unearn/strikes/spend
   create-approve-deny/savings/interest/catalog/vault-cap/reset,
-  family create/join, confirm/decline, code rotation, account deletion.
+  family create/join, confirm/decline member, code rotation, account
+  deletion, admin remove-co-parent.
   Spend-request prices always come from the catalog server-side, never
   from the client. A partial unique index enforces one pending spend
   request per child. Direct INSERT/UPDATE/DELETE on economy tables is
@@ -197,17 +246,18 @@ those gaps; nothing else needs to change afterwards.
 
 **Decisions still open (flagged, not silently changed):**
 
-- *Email confirmation stays OFF* (no identity verification, per spec).
-  Turning it ON would prove email ownership — worth revisiting before a
-  public launch, since password reset then can't be abused with
-  someone else's address.
+- *Email confirmation codes are built* (sign-up + password reset by
+  emailed 6-digit code) but activate only when Cesar flips the dashboard
+  steps in setup §2 (custom SMTP + `{{ .Token }}` templates + Confirm
+  email ON, in that order). Until then confirmation stays OFF and
+  sign-up is unchanged; existing accounts are unaffected either way.
 - *Custom SMTP:* Supabase's built-in auth email sender is rate-limited
   (2/hour) and only delivers to the project's own team addresses, so
   password-reset / email-change mail won't reliably reach real users
   until a custom SMTP provider is configured (free tiers exist; needs
-  an account + sending domain). The flows are built and waiting on it.
-  Also confirm in the dashboard that the site URL / redirect allow-list
-  includes `https://cabriace.github.io/dada-bucks/index.html`.
+  an account + sending domain). The code flows are built and waiting on
+  it — exact dashboard steps, including Site URL / redirect allow-list
+  (`https://cabriace.github.io/dada-bucks/index.html`), are in setup §2.
 - *Whole-family deletion:* a founding parent with linked members cannot
   delete their account (by design, so kids are never stranded). Whether
   to offer "delete the entire family" is a product decision.
