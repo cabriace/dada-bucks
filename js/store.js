@@ -42,16 +42,21 @@
  *   - Co-Parent / Child sign-up joins a family via the linking code.
  *   - Children join as link_status 'pending' until a parent confirms them.
  *
- * NOTE on consistency: mutations are client-side read-modify-write
- * sequences (RLS guarantees they can only touch the user's own family).
- * For a single-family app this is plenty; if Dada Bucks ever grows up,
- * these are the methods to move into Postgres RPC functions.
+ * NOTE on consistency (Dec 10, 2026 security pass): every mutation is
+ * RPC-FIRST — it calls a security-definer Postgres function
+ * (supabase/migration-2026-12-10-accounts-security.sql) that checks the
+ * caller's role server-side and runs as one transaction with row locks.
+ * Only when that RPC does not exist yet (migration not run) does the
+ * client fall back to the original direct-write path, so the live app
+ * works before AND after the migration. Business/permission errors from
+ * an RPC are never masked by the fallback.
  */
 (function () {
   'use strict';
 
   /* ------------------------------------------------------------ constants */
-  var VAULT_CAP = 1000; // default family supply; editable per family (family_state.vault_cap)
+  var VAULT_CAP = 1000;
+  var PASSWORD_MIN = 8; // for NEW sign-ups + password changes; existing passwords still sign in // default family supply; editable per family (family_state.vault_cap)
   var MAX_STRIKES = 3;
   var SAVING_GOAL = 100; // friendly progress-meter target on the kid page
   var INTEREST_LABEL = 'Savings interest 🌱';
@@ -117,6 +122,56 @@
     var part = String(email || '').split('@')[0].replace(/[._-]+/g, ' ').trim();
     return part ? part.charAt(0).toUpperCase() + part.slice(1) : 'Grown-up';
   }
+  function normalizeEmail(email) { return String(email || '').trim().toLowerCase(); }
+  function validEmail(email) {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizeEmail(email));
+  }
+  function normalizeCode(code) { return String(code || '').trim().toUpperCase().replace(/\s+/g, ''); }
+  function validCode(code) { return /^[A-Z2-9]{6}$/.test(code) || /^[A-Z2-9]{8}$/.test(code); }
+  function validNewPassword(password) {
+    return String(password || '').length >= PASSWORD_MIN;
+  }
+  // The app's index URL, for auth email redirects (reset / email change).
+  function appIndexUrl() {
+    try {
+      var url = new URL(window.location.href);
+      url.hash = ''; url.search = '';
+      url.pathname = url.pathname.replace(/(parent|kid)\.html$/, 'index.html');
+      if (!/index\.html$/.test(url.pathname) && !/\/$/.test(url.pathname)) {
+        url.pathname += '/index.html';
+      }
+      return url.toString();
+    } catch (e) {
+      return 'https://cabriace.github.io/dada-bucks/index.html';
+    }
+  }
+
+  /* ------------------------------------------------------ RPC-first calls */
+  // Returns { data } on success, { error } on a real RPC error, or
+  // { missing: true } ONLY when the function does not exist yet
+  // (security migration not run) — the sole fallback trigger.
+  function isMissingRpc(error) {
+    if (!error) return false;
+    if (error.code === 'PGRST202' || error.code === '42883') return true;
+    var msg = String(error.message || '');
+    return /could not find the function/i.test(msg) ||
+           /function .* does not exist/i.test(msg);
+  }
+  var missingRpcs = {}; // per page-load; hard-refresh after the migration
+  async function callRpc(name, args) {
+    if (missingRpcs[name]) return { missing: true };
+    var res = await sb.rpc(name, args || {});
+    if (res.error) {
+      if (isMissingRpc(res.error)) { missingRpcs[name] = true; return { missing: true }; }
+      return { error: res.error };
+    }
+    return { data: res.data };
+  }
+  function isParentCtx() {
+    return !!(ctx && ctx.profile && ctx.profile.role !== 'child');
+  }
+  var MIGRATION_PENDING = 'The security update has not been applied yet, so this is not available. ' +
+    'A grown-up needs to run the Dec 10 migration in the Supabase SQL Editor first (see README).';
 
   /* ------------------------------------------------------ session context */
   // Populated by loadContext(): who is signed in, their profile, family,
@@ -202,7 +257,15 @@
 
   // Create the family + founding-parent profile for an already-signed-in
   // user (used by signUpParent and by the finish-setup fallback).
-  async function createFamilyFor(user, role, phone) {
+  async function createFamilyFor(user, role, phone, displayName) {
+    var rpc = await callRpc('dada_create_family', {
+      p_display_name: displayName || null, p_phone: phone || null
+    });
+    if (!rpc.missing) {
+      if (rpc.error) return fail(errMsg(rpc.error, 'Could not create your family.'));
+      ctx = null;
+      return { ok: true, code: rpc.data && rpc.data.code };
+    }
     var codeRes = await sb.rpc('generate_linking_code');
     if (codeRes.error) return fail(errMsg(codeRes.error, 'Could not create a linking code.'));
 
@@ -223,7 +286,7 @@
       id: user.id,
       family_id: familyId,
       role: role,
-      display_name: nameFromEmail(user.email),
+      display_name: (displayName && String(displayName).trim().slice(0, 60)) || nameFromEmail(user.email),
       phone: phone || null,
       link_status: 'active'
     });
@@ -237,7 +300,23 @@
 
   // Join an existing family (co-parent or child) for a signed-in user.
   async function joinFamilyFor(user, role, fields) {
-    var famRes = await sb.rpc('family_id_for_code', { p_code: fields.code || '' });
+    var code = normalizeCode(fields.code);
+    if (!validCode(code)) {
+      return fail('That linking code doesn’t look right — check it and try again.');
+    }
+    var rpc = await callRpc('dada_join_family', {
+      p_code: code, p_role: role,
+      p_display_name: fields.displayName || null,
+      p_avatar: fields.avatar || null,
+      p_phone: fields.phone || null
+    });
+    if (!rpc.missing) {
+      if (rpc.error) return fail(errMsg(rpc.error, 'Could not join that family.'));
+      if (rpc.data && rpc.data.ok === false) return fail(rpc.data.reason);
+      ctx = null;
+      return { ok: true };
+    }
+    var famRes = await sb.rpc('family_id_for_code', { p_code: code });
     if (famRes.error) return fail(errMsg(famRes.error, 'Could not check that linking code.'));
     if (!famRes.data) return fail('That linking code doesn’t look right — check it and try again.');
 
@@ -245,7 +324,7 @@
       id: user.id,
       family_id: famRes.data,
       role: role,
-      display_name: fields.displayName || nameFromEmail(user.email),
+      display_name: (fields.displayName && String(fields.displayName).trim().slice(0, 60)) || nameFromEmail(user.email),
       avatar: fields.avatar || null,
       phone: fields.phone || null,
       link_status: role === 'child' ? 'pending' : 'active'
@@ -264,19 +343,34 @@
    * attempted (the finish-setup screen completes onboarding after the
    * user confirms and signs in).
    */
+  function validateSignup(email, password) {
+    if (!validEmail(email)) return fail('That email address doesn’t look right.');
+    if (!validNewPassword(password)) {
+      return fail('Your password needs at least ' + PASSWORD_MIN + ' characters.');
+    }
+    return null;
+  }
+
   async function signUpParent(args) {
-    var res = await sb.auth.signUp({ email: args.email, password: args.password });
+    var email = normalizeEmail(args.email);
+    var invalid = validateSignup(email, args.password);
+    if (invalid) return invalid;
+    var res = await sb.auth.signUp({ email: email, password: args.password });
     if (res.error) return fail(errMsg(res.error, 'Sign-up failed.'));
     if (!res.data.session) return { ok: true, needsEmailConfirm: true };
-    return createFamilyFor(res.data.user, 'parent', args.phone);
+    return createFamilyFor(res.data.user, 'parent', args.phone, args.name);
   }
 
   /** Co-Parent sign-up: joins the family named by the linking code. */
   async function signUpCoparent(args) {
-    var res = await sb.auth.signUp({ email: args.email, password: args.password });
+    var email = normalizeEmail(args.email);
+    var invalid = validateSignup(email, args.password);
+    if (invalid) return invalid;
+    var res = await sb.auth.signUp({ email: email, password: args.password });
     if (res.error) return fail(errMsg(res.error, 'Sign-up failed.'));
     if (!res.data.session) return { ok: true, needsEmailConfirm: true };
-    var joined = await joinFamilyFor(res.data.user, 'coparent', { code: args.code, phone: args.phone });
+    var joined = await joinFamilyFor(res.data.user, 'coparent',
+      { code: args.code, phone: args.phone, displayName: args.name });
     if (!joined.ok) return joined;
     return { ok: true };
   }
@@ -287,7 +381,10 @@
    * child can use the app (see confirmChild).
    */
   async function signUpChild(args) {
-    var res = await sb.auth.signUp({ email: args.email, password: args.password });
+    var email = normalizeEmail(args.email);
+    var invalid = validateSignup(email, args.password);
+    if (invalid) return invalid;
+    var res = await sb.auth.signUp({ email: email, password: args.password });
     if (res.error) return fail(errMsg(res.error, 'Sign-up failed.'));
     if (!res.data.session) return { ok: true, needsEmailConfirm: true };
     var joined = await joinFamilyFor(res.data.user, 'child', {
@@ -298,15 +395,15 @@
   }
 
   /** Finish-setup fallbacks for a signed-in user with no profile yet. */
-  async function finishSetupParent() {
+  async function finishSetupParent(name, phone) {
     var session = await getSession();
     if (!session) return fail('You are signed out.');
-    return createFamilyFor(session.user, 'parent', null);
+    return createFamilyFor(session.user, 'parent', phone || null, name || null);
   }
-  async function finishSetupCoparent(code) {
+  async function finishSetupCoparent(code, name) {
     var session = await getSession();
     if (!session) return fail('You are signed out.');
-    return joinFamilyFor(session.user, 'coparent', { code: code });
+    return joinFamilyFor(session.user, 'coparent', { code: code, displayName: name || null });
   }
   async function finishSetupChild(args) {
     var session = await getSession();
@@ -317,7 +414,8 @@
   }
 
   async function signIn(email, password) {
-    var res = await sb.auth.signInWithPassword({ email: email, password: password });
+    var res = await sb.auth.signInWithPassword(
+      { email: normalizeEmail(email), password: password });
     if (res.error) return fail(errMsg(res.error, 'Sign-in failed.'));
     ctx = null;
     return { ok: true };
@@ -335,11 +433,108 @@
    */
   async function changePassword(newPassword) {
     newPassword = String(newPassword || '');
-    if (newPassword.length < 6) {
-      return fail('Your new password needs at least 6 characters.');
+    if (!validNewPassword(newPassword)) {
+      return fail('Your new password needs at least ' + PASSWORD_MIN + ' characters.');
     }
     var res = await sb.auth.updateUser({ password: newPassword });
     if (res.error) return fail(errMsg(res.error, 'Could not change your password.'));
+    return { ok: true };
+  }
+
+  /**
+   * Forgot password: ask Supabase to email a recovery link back to
+   * index.html (auth.js shows the set-a-new-password screen there).
+   * Always reports success so the form cannot be used to probe which
+   * emails have accounts. NOTE: delivery depends on Supabase Auth email
+   * settings — the built-in sender is rate-limited and team-only;
+   * production needs custom SMTP (see README decisions).
+   */
+  async function requestPasswordReset(email) {
+    email = normalizeEmail(email);
+    if (!validEmail(email)) return fail('That email address doesn’t look right.');
+    try {
+      await sb.auth.resetPasswordForEmail(email, { redirectTo: appIndexUrl() });
+    } catch (e) { /* generic response either way */ }
+    return { ok: true };
+  }
+
+  /**
+   * Change the signed-in user's email. Supabase emails confirmation
+   * link(s); the address only changes once they are clicked. Same
+   * delivery caveat as password reset (custom SMTP for production).
+   */
+  async function changeEmail(newEmail) {
+    newEmail = normalizeEmail(newEmail);
+    if (!validEmail(newEmail)) return fail('That email address doesn’t look right.');
+    var session = await getSession();
+    if (!session) return fail('You are signed out.');
+    if (normalizeEmail(session.user.email) === newEmail) {
+      return fail('That is already your email address.');
+    }
+    var res = await sb.auth.updateUser(
+      { email: newEmail }, { emailRedirectTo: appIndexUrl() });
+    if (res.error) return fail(errMsg(res.error, 'Could not start the email change.'));
+    return { ok: true };
+  }
+
+  /** Subscribe to auth events (PASSWORD_RECOVERY etc.). Returns unsubscribe. */
+  function onAuthChange(cb) {
+    var sub = sb.auth.onAuthStateChange(function (event, session) { cb(event, session); });
+    return function () {
+      if (sub && sub.data && sub.data.subscription) sub.data.subscription.unsubscribe();
+    };
+  }
+
+  /** Grown-up only: mint a fresh linking code; the old one stops working. */
+  async function rotateLinkingCode() {
+    if (!ctx || !ctx.profile || ctx.profile.role === 'child') {
+      return fail('Only a grown-up can change the linking code.');
+    }
+    var rpc = await callRpc('dada_rotate_linking_code', {});
+    if (rpc.missing) return fail(MIGRATION_PENDING);
+    if (rpc.error) return fail(errMsg(rpc.error, 'Could not make a new linking code.'));
+    if (ctx.family && rpc.data && rpc.data.code) ctx.family.linking_code = rpc.data.code;
+    return { ok: true, code: rpc.data && rpc.data.code };
+  }
+
+  async function reauth(password) {
+    var session = await getSession();
+    if (!session) return fail('You are signed out.');
+    if (!password) return fail('Type your password to confirm.');
+    var res = await sb.auth.signInWithPassword(
+      { email: session.user.email, password: password });
+    if (res.error) return fail('That password doesn’t match — nothing was deleted.');
+    return { ok: true };
+  }
+
+  /**
+   * Delete the signed-in grown-up's own account (password re-checked
+   * first). Server-side guard: refused while other family members are
+   * linked to a founding parent, or while kids would be left with no
+   * grown-up. Needs the security migration; fails plainly before it.
+   */
+  async function deleteMyAccount(password) {
+    var check = await reauth(password);
+    if (!check.ok) return check;
+    var rpc = await callRpc('dada_delete_my_account', {});
+    if (rpc.missing) return fail(MIGRATION_PENDING);
+    if (rpc.error) return fail(errMsg(rpc.error, 'Could not delete this account.'));
+    try { await sb.auth.signOut(); } catch (e) {}
+    ctx = null;
+    return { ok: true };
+  }
+
+  /** Grown-up removes a child account; Bucks return to the vault (RPC). */
+  async function deleteChildAccount(childId, password) {
+    if (!ctx || !ctx.profile || ctx.profile.role === 'child') {
+      return fail('Only a grown-up can remove a child account.');
+    }
+    var check = await reauth(password);
+    if (!check.ok) return check;
+    var rpc = await callRpc('dada_delete_child_account', { p_child_id: childId });
+    if (rpc.missing) return fail(MIGRATION_PENDING);
+    if (rpc.error) return fail(errMsg(rpc.error, 'Could not remove that child account.'));
+    ctx = await loadContext();
     return { ok: true };
   }
 
@@ -476,7 +671,7 @@
    * is recorded per catch-up. Any failure (e.g. the migration hasn't run
    * yet) is swallowed — interest simply tries again on the next load.
    */
-  async function applyInterest(childId) {
+  async function applyInterestDirect(childId) {
     var fid = familyId();
     if (!fid) return;
     try {
@@ -516,7 +711,7 @@
    * Blocked while a spend request is pending (the balance is spoken
    * for). Records a transaction either way.
    */
-  async function moveSavings(childId, amount, direction) {
+  async function moveSavingsDirect(childId, amount, direction) {
     var fid = familyId();
     amount = Math.floor(Number(amount) || 0);
     if (!savingsSchemaReady) {
@@ -632,7 +827,7 @@
    * Rejected when: the day was forfeited (strike 3), the task hit its
    * daily max, or the vault can't cover the payout.
    */
-  async function earn(childId, taskId) {
+  async function earnDirect(childId, taskId) {
     var fid = familyId();
     var day = todayKey();
 
@@ -669,7 +864,7 @@
   }
 
   /** Parent undo of one completion (the small "–" button). */
-  async function unearn(childId, taskId) {
+  async function unearnDirect(childId, taskId) {
     var fid = familyId();
     var day = todayKey();
 
@@ -709,7 +904,7 @@
    * earnings back to the vault (transaction recorded) and block earning
    * for the rest of the day until resetStrikes().
    */
-  async function addStrike(childId) {
+  async function addStrikeDirect(childId) {
     var fid = familyId();
     var day = todayKey();
     var daily = await fetchDaily(childId, day);
@@ -736,7 +931,7 @@
    * Parent reset: strikes back to 0 and earning re-enabled.
    * (Forfeited earnings are NOT restored — that is the consequence.)
    */
-  async function resetStrikes(childId) {
+  async function resetStrikesDirect(childId) {
     var daily = await fetchDaily(childId, todayKey());
     daily.strikes = 0;
     daily.forfeited = false;
@@ -750,7 +945,7 @@
    * [{ itemId, qty }]. Only callable as the signed-in child (the request
    * is created for ctx.profile). Total may not exceed the balance.
    */
-  async function createRequest(lines) {
+  async function createRequestDirect(lines) {
     var fid = familyId();
     var childId = ctx && ctx.profile ? ctx.profile.id : null;
     if (!childId) return fail('You are signed out.');
@@ -830,7 +1025,7 @@
    * Parent approves a request: deduct the total from the child, return it
    * to the vault, record one spend transaction per line.
    */
-  async function approveRequest(requestId) {
+  async function approveRequestDirect(requestId) {
     var fid = familyId();
     var reqRes = await sb.from('spend_requests').select('*').eq('id', requestId).maybeSingle();
     if (reqRes.error) return fail(reqRes.error.message);
@@ -859,7 +1054,7 @@
   }
 
   /** Parent denies a request: discarded, no balance change. */
-  async function denyRequest(requestId) {
+  async function denyRequestDirect(requestId) {
     var reqRes = await sb.from('spend_requests').select('*').eq('id', requestId).maybeSingle();
     if (reqRes.error) return fail(reqRes.error.message);
     if (!reqRes.data || reqRes.data.status !== 'pending') return fail('No pending request.');
@@ -882,7 +1077,15 @@
   }
 
   /** Confirm a pending child: activate the profile + open their stash. */
-  async function confirmChild(childId) {
+  async function confirmChildDirect(childId) {
+    if (!ctx || !ctx.profile || ctx.profile.role === 'child') {
+      return fail('Only a grown-up can confirm a link request.');
+    }
+    var check = await sb.from('profiles').select('*').eq('id', childId).maybeSingle();
+    if (check.error || !check.data || check.data.role !== 'child' ||
+        check.data.link_status !== 'pending' || check.data.family_id !== familyId()) {
+      return fail('That link request is no longer waiting.');
+    }
     var up = await sb.from('profiles')
       .update({ link_status: 'active' }).eq('id', childId);
     if (up.error) return fail(up.error.message);
@@ -903,22 +1106,30 @@
    * in — they would need the linking code again to re-apply. Documented
    * in README.
    */
-  async function declineChild(childId) {
+  async function declineChildDirect(childId) {
+    if (!ctx || !ctx.profile || ctx.profile.role === 'child') {
+      return fail('Only a grown-up can decline a link request.');
+    }
+    var check = await sb.from('profiles').select('*').eq('id', childId).maybeSingle();
+    if (check.error || !check.data || check.data.role !== 'child' ||
+        check.data.link_status !== 'pending' || check.data.family_id !== familyId()) {
+      return fail('That link request is no longer waiting.');
+    }
     var del = await sb.from('profiles').delete().eq('id', childId);
     if (del.error) return fail(del.error.message);
     return { ok: true };
   }
 
   /* --------------------------------------------------- task / treat admin */
-  async function addTask(name, icon, payout, max) {
-    name = String(name || '').trim();
+  async function addTaskDirect(name, icon, payout, max) {
+    name = String(name || '').trim().slice(0, 80);
     payout = Math.max(1, Math.floor(Number(payout) || 0));
     max = Math.max(1, Math.floor(Number(max) || 0));
     if (!name || !payout || !max) return fail('A task needs a name, payout and daily max.');
     var existing = await fetchTasks(familyId());
     var res = await sb.from('tasks').insert({
       family_id: familyId(), name: name,
-      icon: String(icon || '⭐').trim() || '⭐',
+      icon: String(icon || '⭐').trim().slice(0, 16) || '⭐',
       payout: payout, daily_max: max,
       sort: existing.length
     }).select().single();
@@ -926,7 +1137,7 @@
     return { ok: true, task: res.data };
   }
 
-  async function updateTask(id, patch) {
+  async function updateTaskDirect(id, patch) {
     var update = {};
     if (patch.name != null && String(patch.name).trim()) update.name = String(patch.name).trim();
     if (patch.icon != null && String(patch.icon).trim()) update.icon = String(patch.icon).trim();
@@ -937,27 +1148,27 @@
     return { ok: true };
   }
 
-  async function deleteTask(id) {
+  async function deleteTaskDirect(id) {
     var res = await sb.from('tasks').update({ active: false }).eq('id', id);
     if (res.error) return fail(res.error.message);
     return { ok: true };
   }
 
-  async function addSpendItem(name, icon, price, unit, maxQty) {
-    name = String(name || '').trim();
+  async function addSpendItemDirect(name, icon, price, unit, maxQty) {
+    name = String(name || '').trim().slice(0, 80);
     price = Math.max(1, Math.floor(Number(price) || 0));
     if (!name || !price) return fail('A treat needs a name and a price.');
     var mq = (maxQty === '' || maxQty == null) ? null : Math.max(1, Math.floor(Number(maxQty) || 1));
     var res = await sb.from('spend_items').insert({
       family_id: familyId(), name: name,
-      icon: String(icon || '🎁').trim() || '🎁',
-      price: price, unit_label: String(unit || 'each'), max_qty: mq
+      icon: String(icon || '🎁').trim().slice(0, 16) || '🎁',
+      price: price, unit_label: String(unit || 'each').trim().slice(0, 30) || 'each', max_qty: mq
     }).select().single();
     if (res.error) return fail(res.error.message);
     return { ok: true, item: res.data };
   }
 
-  async function updateSpendItem(id, patch) {
+  async function updateSpendItemDirect(id, patch) {
     var update = {};
     if (patch.name != null && String(patch.name).trim()) update.name = String(patch.name).trim();
     if (patch.icon != null && String(patch.icon).trim()) update.icon = String(patch.icon).trim();
@@ -972,7 +1183,7 @@
     return { ok: true };
   }
 
-  async function deleteSpendItem(id) {
+  async function deleteSpendItemDirect(id) {
     var res = await sb.from('spend_items').delete().eq('id', id);
     if (res.error) return fail(res.error.message);
     return { ok: true };
@@ -994,7 +1205,9 @@
       update.phone = String(patch.phone || '').trim().slice(0, 30) || null;
     }
     if (patch.avatar != null && String(patch.avatar).trim()) {
-      update.avatar = String(patch.avatar).trim();
+      var avatar = String(patch.avatar).trim();
+      if (AVATARS.indexOf(avatar) === -1) return fail('Pick one of the avatar pictures.');
+      update.avatar = avatar;
     }
     if (!Object.keys(update).length) return fail('Nothing to save.');
     var res = await sb.from('profiles').update(update).eq('id', ctx.user.id);
@@ -1013,7 +1226,7 @@
    * down to the Bucks already out there (vault + every child's balance
    * and savings), and the excess comes out of the vault.
    */
-  async function setVaultCap(newCap) {
+  async function setVaultCapDirect(newCap) {
     if (!ctx || !ctx.profile || ctx.profile.role === 'child') {
       return fail('Only a grown-up can change the vault max.');
     }
@@ -1043,7 +1256,7 @@
    * progress / strikes / history cleared. Tasks, treats and profiles
    * are kept.
    */
-  async function resetEconomy() {
+  async function resetEconomyDirect() {
     var fid = familyId();
     var famState = await fetchFamilyState(fid);
     await sb.from('spend_requests').delete().eq('family_id', fid); // lines cascade
@@ -1098,10 +1311,221 @@
     };
   }
 
+
+  /* ------------------------------------------- RPC-first mutation wrappers */
+  // Each wrapper calls the security-definer RPC (role-checked, atomic).
+  // ONLY a missing-function error falls back to the *Direct path above,
+  // which is the pre-migration behavior. See header note.
+  async function applyInterest(childId) {
+    var rpc = await callRpc('dada_apply_interest',
+      { p_child_id: childId, p_today: todayKey() });
+    if (rpc.missing) return applyInterestDirect(childId);
+    if (!rpc.error) savingsSchemaReady = true;
+    // Errors are swallowed like the direct path: interest retries next load.
+  }
+
+  async function moveSavings(childId, amount, direction) {
+    amount = Math.floor(Number(amount) || 0);
+    if (!amount || amount <= 0) return fail('Pick how many Bucks first!');
+    if (ctx && ctx.profile && ctx.profile.role === 'child' && childId !== ctx.profile.id) {
+      return fail('You can only move your own Bucks.');
+    }
+    var rpc = await callRpc('dada_move_savings',
+      { p_child_id: childId, p_amount: amount, p_direction: direction });
+    if (rpc.missing) return moveSavingsDirect(childId, amount, direction);
+    if (rpc.error) return fail(errMsg(rpc.error, 'Could not move those Bucks.'));
+    return { ok: true };
+  }
+
+  async function earn(childId, taskId) {
+    if (!isParentCtx()) return fail('Only a grown-up can record earning.');
+    var rpc = await callRpc('dada_earn',
+      { p_child_id: childId, p_task_id: taskId, p_day: todayKey() });
+    if (rpc.missing) return earnDirect(childId, taskId);
+    if (rpc.error) return fail(errMsg(rpc.error, 'Could not record that job.'));
+    return { ok: true, payout: rpc.data && rpc.data.payout };
+  }
+
+  async function unearn(childId, taskId) {
+    if (!isParentCtx()) return fail('Only a grown-up can undo earning.');
+    var rpc = await callRpc('dada_unearn',
+      { p_child_id: childId, p_task_id: taskId, p_day: todayKey() });
+    if (rpc.missing) return unearnDirect(childId, taskId);
+    if (rpc.error) return fail(errMsg(rpc.error, 'Could not undo that job.'));
+    return { ok: true };
+  }
+
+  async function addStrike(childId) {
+    if (!isParentCtx()) return fail('Only a grown-up can add a strike.');
+    var rpc = await callRpc('dada_add_strike',
+      { p_child_id: childId, p_day: todayKey() });
+    if (rpc.missing) return addStrikeDirect(childId);
+    if (rpc.error) return fail(errMsg(rpc.error, 'Could not add that strike.'));
+    return { ok: true, strikes: rpc.data && rpc.data.strikes,
+             forfeitedAmount: (rpc.data && rpc.data.forfeited_amount) || 0 };
+  }
+
+  async function resetStrikes(childId) {
+    if (!isParentCtx()) return fail('Only a grown-up can reset strikes.');
+    var rpc = await callRpc('dada_reset_strikes',
+      { p_child_id: childId, p_day: todayKey() });
+    if (rpc.missing) return resetStrikesDirect(childId);
+    if (rpc.error) return fail(errMsg(rpc.error, 'Could not reset strikes.'));
+    return { ok: true };
+  }
+
+  async function createRequest(lines) {
+    if (!ctx || !ctx.profile || ctx.profile.role !== 'child') {
+      return fail('Only a child can send a spend request.');
+    }
+    var rpcLines = (lines || []).map(function (l) {
+      return { item_id: l.itemId, qty: Math.floor(Number(l.qty) || 0) };
+    });
+    var rpc = await callRpc('dada_create_spend_request', { p_lines: rpcLines });
+    if (rpc.missing) return createRequestDirect(lines);
+    if (rpc.error) return fail(errMsg(rpc.error, 'Could not send the request.'));
+    return { ok: true, total: rpc.data && rpc.data.total };
+  }
+
+  async function approveRequest(requestId) {
+    if (!isParentCtx()) return fail('Only a grown-up can approve requests.');
+    var rpc = await callRpc('dada_approve_request', { p_request_id: requestId });
+    if (rpc.missing) return approveRequestDirect(requestId);
+    if (rpc.error) return fail(errMsg(rpc.error, 'Could not approve that request.'));
+    return { ok: true, total: rpc.data && rpc.data.total };
+  }
+
+  async function denyRequest(requestId) {
+    if (!isParentCtx()) return fail('Only a grown-up can deny requests.');
+    var rpc = await callRpc('dada_deny_request', { p_request_id: requestId });
+    if (rpc.missing) return denyRequestDirect(requestId);
+    if (rpc.error) return fail(errMsg(rpc.error, 'Could not deny that request.'));
+    return { ok: true };
+  }
+
+  async function confirmChild(childId) {
+    if (!ctx || !ctx.profile || ctx.profile.role === 'child') {
+      return fail('Only a grown-up can confirm a link request.');
+    }
+    var rpc = await callRpc('dada_confirm_child', { p_child_id: childId });
+    if (rpc.missing) return confirmChildDirect(childId);
+    if (rpc.error) return fail(errMsg(rpc.error, 'Could not confirm that link request.'));
+    ctx = await loadContext();
+    return { ok: true };
+  }
+
+  async function declineChild(childId) {
+    if (!ctx || !ctx.profile || ctx.profile.role === 'child') {
+      return fail('Only a grown-up can decline a link request.');
+    }
+    var rpc = await callRpc('dada_decline_child', { p_child_id: childId });
+    if (rpc.missing) return declineChildDirect(childId);
+    if (rpc.error) return fail(errMsg(rpc.error, 'Could not decline that link request.'));
+    return { ok: true };
+  }
+
+  async function addTask(name, icon, payout, max) {
+    if (!isParentCtx()) return fail('Only a grown-up can manage tasks.');
+    var rpc = await callRpc('dada_add_task', {
+      p_name: String(name || '').trim().slice(0, 80),
+      p_icon: String(icon || '⭐').trim().slice(0, 16) || '⭐',
+      p_payout: Math.floor(Number(payout) || 0),
+      p_daily_max: Math.floor(Number(max) || 0)
+    });
+    if (rpc.missing) return addTaskDirect(name, icon, payout, max);
+    if (rpc.error) return fail(errMsg(rpc.error, 'Could not add that task.'));
+    return { ok: true, task: { id: rpc.data && rpc.data.id } };
+  }
+
+  async function updateTask(id, patch) {
+    if (!isParentCtx()) return fail('Only a grown-up can manage tasks.');
+    var rpc = await callRpc('dada_update_task', {
+      p_id: id,
+      p_name: patch.name != null ? String(patch.name).trim().slice(0, 80) : null,
+      p_icon: patch.icon != null ? String(patch.icon).trim().slice(0, 16) : null,
+      p_payout: patch.payout != null ? Math.floor(Number(patch.payout) || 0) : null,
+      p_daily_max: patch.max != null ? Math.floor(Number(patch.max) || 0) : null
+    });
+    if (rpc.missing) return updateTaskDirect(id, patch);
+    if (rpc.error) return fail(errMsg(rpc.error, 'Could not save that task.'));
+    return { ok: true };
+  }
+
+  async function deleteTask(id) {
+    if (!isParentCtx()) return fail('Only a grown-up can manage tasks.');
+    var rpc = await callRpc('dada_delete_task', { p_id: id });
+    if (rpc.missing) return deleteTaskDirect(id);
+    if (rpc.error) return fail(errMsg(rpc.error, 'Could not delete that task.'));
+    return { ok: true };
+  }
+
+  async function addSpendItem(name, icon, price, unit, maxQty) {
+    if (!isParentCtx()) return fail('Only a grown-up can manage treats.');
+    var rpc = await callRpc('dada_add_spend_item', {
+      p_name: String(name || '').trim().slice(0, 80),
+      p_icon: String(icon || '🎁').trim().slice(0, 16) || '🎁',
+      p_price: Math.floor(Number(price) || 0),
+      p_unit_label: String(unit || 'each').trim().slice(0, 30) || 'each',
+      p_max_qty: (maxQty === '' || maxQty == null) ? null : Math.floor(Number(maxQty) || 0)
+    });
+    if (rpc.missing) return addSpendItemDirect(name, icon, price, unit, maxQty);
+    if (rpc.error) return fail(errMsg(rpc.error, 'Could not add that treat.'));
+    return { ok: true, item: { id: rpc.data && rpc.data.id } };
+  }
+
+  async function updateSpendItem(id, patch) {
+    if (!isParentCtx()) return fail('Only a grown-up can manage treats.');
+    var clearMax = patch.maxQty !== undefined &&
+      (patch.maxQty === '' || patch.maxQty === null);
+    var rpc = await callRpc('dada_update_spend_item', {
+      p_id: id,
+      p_name: patch.name != null ? String(patch.name).trim().slice(0, 80) : null,
+      p_icon: patch.icon != null ? String(patch.icon).trim().slice(0, 16) : null,
+      p_price: patch.price != null ? Math.floor(Number(patch.price) || 0) : null,
+      p_unit_label: patch.unit != null ? String(patch.unit).trim().slice(0, 30) : null,
+      p_max_qty: (!clearMax && patch.maxQty !== undefined)
+        ? Math.floor(Number(patch.maxQty) || 0) : null,
+      p_clear_max_qty: clearMax
+    });
+    if (rpc.missing) return updateSpendItemDirect(id, patch);
+    if (rpc.error) return fail(errMsg(rpc.error, 'Could not save that treat.'));
+    return { ok: true };
+  }
+
+  async function deleteSpendItem(id) {
+    if (!isParentCtx()) return fail('Only a grown-up can manage treats.');
+    var rpc = await callRpc('dada_delete_spend_item', { p_id: id });
+    if (rpc.missing) return deleteSpendItemDirect(id);
+    if (rpc.error) return fail(errMsg(rpc.error, 'Could not delete that treat.'));
+    return { ok: true };
+  }
+
+  async function setVaultCap(newCap) {
+    if (!ctx || !ctx.profile || ctx.profile.role === 'child') {
+      return fail('Only a grown-up can change the vault max.');
+    }
+    var rpc = await callRpc('dada_set_vault_cap',
+      { p_new_cap: Math.floor(Number(newCap) || 0) });
+    if (rpc.missing) return setVaultCapDirect(newCap);
+    if (rpc.error) return fail(errMsg(rpc.error, 'Could not change the vault max.'));
+    return { ok: true, vault: rpc.data && rpc.data.vault, cap: rpc.data && rpc.data.cap };
+  }
+
+  async function resetEconomy() {
+    if (!ctx || !ctx.profile || ctx.profile.role === 'child') {
+      return fail('Only a grown-up can reset the Bucks.');
+    }
+    var rpc = await callRpc('dada_reset_economy', {});
+    if (rpc.missing) return resetEconomyDirect();
+    if (rpc.error) return fail(errMsg(rpc.error, 'Could not reset the Bucks.'));
+    return { ok: true };
+  }
+
   /* ------------------------------------------------------------ public API */
   var Store = {
     VAULT_CAP: VAULT_CAP,
     MAX_STRIKES: MAX_STRIKES,
+    PASSWORD_MIN: PASSWORD_MIN,
     SAVING_GOAL: SAVING_GOAL,
     AVATARS: AVATARS,
     INTEREST_LABEL: INTEREST_LABEL,
@@ -1123,6 +1547,12 @@
     signIn: signIn,
     signOut: signOut,
     changePassword: changePassword,
+    requestPasswordReset: requestPasswordReset,
+    changeEmail: changeEmail,
+    onAuthChange: onAuthChange,
+    rotateLinkingCode: rotateLinkingCode,
+    deleteMyAccount: deleteMyAccount,
+    deleteChildAccount: deleteChildAccount,
 
     // economy
     loadSnapshot: loadSnapshot,
