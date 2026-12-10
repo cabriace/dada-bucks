@@ -1,7 +1,7 @@
 /**
  * Dada Bucks — Child view logic (js/kid.js)
  * ---------------------------------------------------------------------------
- * KID PAGE ONLY: 💰 My Bucks · 🛒 Shop · 😀 Me.
+ * KID PAGE ONLY: 💰 My Bucks · 🛒 Shop · 🐷 Savings · 😀 Me.
  *
  * Requires a signed-in child whose link a grown-up has confirmed:
  * boot() bounces everyone else to index.html (a pending child lands on
@@ -21,10 +21,13 @@
   var TABS = [
     { id: 'balance', label: '💰 My Bucks' },
     { id: 'shop', label: '🛒 Shop' },
+    { id: 'savings', label: '🐷 Savings' },
     { id: 'me', label: '😀 Me' }
   ];
   var activeTab = 'balance';
   var cart = {}; // { itemId: qty } — in-memory only until checkout
+  var saveAmt = 10; // stepper amount on the Savings tab
+  var meAvatar = null; // avatar chosen in the Me-tab profile editor
 
   var CTX = null;   // Store context (the signed-in child)
   var S = null;     // snapshot for this child (Store.loadSnapshot)
@@ -91,12 +94,15 @@
     viewEl.classList.add('animate-slide-in');
     if (activeTab === 'balance') renderBalance(S);
     else if (activeTab === 'shop') renderShop(S);
+    else if (activeTab === 'savings') renderSavings(S);
     else renderMe(S);
   }
 
   /* ----------------------------------------------------------- MY BUCKS */
   function renderBalance(s) {
-    var pct = Math.min(100, Math.round(s.childBalance / Store.SAVING_GOAL * 100));
+    // Progress toward the next interest tier (the next full 100 saved).
+    var toNext = 100 - (s.savings % 100);
+    var pct = s.savings === 0 ? 0 : (s.savings % 100);
     viewEl.innerHTML =
       '<div class="card card-yellow" style="text-align:center;">' +
         '<div class="avatar-big animate-bounce-soft">' + esc(s.child.avatar) + '</div>' +
@@ -104,15 +110,19 @@
         '<div class="balance-display animate-pop">' + s.childBalance + '</div>' +
         '<div class="card-title">Dada Bucks 🪙</div>' +
       '</div>' +
-      '<div class="card" style="margin-top:16px;">' +
-        '<div class="label">Saving goal: ' + Store.SAVING_GOAL + ' DB</div>' +
+      '<button class="card" id="go-savings" style="margin-top:16px; width:100%; text-align:left; cursor:pointer; font:inherit; color:inherit;">' +
+        '<div class="label">🐷 My Savings — tap to visit!</div>' +
+        '<div style="display:flex; justify-content:space-between; align-items:baseline; margin-top:4px;">' +
+          '<span class="big-number" style="font-size:36px;">' + s.savings + ' DB</span>' +
+          '<span class="label" style="color:#16a34a;">+' + s.savingsRate + ' DB every day 🌱</span>' +
+        '</div>' +
         '<div class="progress" style="margin-top:8px;"><div class="progress-fill" style="width:' + pct + '%;"></div></div>' +
         '<p class="muted" style="margin:10px 0 0;">' +
-          (s.childBalance >= Store.SAVING_GOAL
-            ? '🎉 You reached your goal! Amazing job!'
-            : 'Only ' + (Store.SAVING_GOAL - s.childBalance) + ' more Bucks to go!') +
+          (s.savingsRate === 0
+            ? 'Save ' + toNext + ' Bucks and your savings start growing all by themselves!'
+            : 'Only ' + toNext + ' more Bucks saved and you’ll earn ' + (s.savingsRate + 1) + ' a day!') +
         '</p>' +
-      '</div>' +
+      '</button>' +
       '<div class="card card-mint" style="margin-top:16px; text-align:center;">' +
         '<div class="label">⭐ Earned today</div>' +
         '<div class="big-number" style="font-size:44px;">' + s.day.earnedToday + ' DB</div>' +
@@ -125,6 +135,104 @@
             '<p class="muted">A grown-up is looking at your ' + s.pendingRequest.total + ' DB treat list.</p>' +
           '</div>'
         : '');
+
+    var go = document.getElementById('go-savings');
+    if (go) go.addEventListener('click', function () { activeTab = 'savings'; render(); });
+  }
+
+  /* ------------------------------------------------------------ SAVINGS */
+  function renderSavings(s) {
+    var toNext = 100 - (s.savings % 100);
+    var pct = s.savings === 0 ? 0 : (s.savings % 100);
+
+    // The growth ladder: 100 → 1/day, 200 → 2/day … with "you are here".
+    var ladder = '';
+    for (var tier = 1; tier <= 5; tier++) {
+      var isHere = s.savingsRate === tier || (tier === 5 && s.savingsRate > 5);
+      var reached = s.savings >= tier * 100;
+      ladder += '<div class="chip" style="' + (isHere ? 'background:#FFD200;' : '') + '">' +
+        '<span style="font-size:24px;">' + (reached ? '🌟' : '⭐') + '</span>' +
+        '<div style="flex:1;"><strong>Save ' + (tier * 100) + ' DB</strong>' +
+        '<div class="task-meta">earn ' + tier + ' extra Buck' + (tier > 1 ? 's' : '') + ' every day</div></div>' +
+        (isHere ? '<strong>You’re here! 🎉</strong>' : reached ? '<strong>Done! ✅</strong>' : '') +
+      '</div>';
+    }
+    if (s.savingsRate > 5) {
+      ladder += '<div class="chip" style="background:#FFD200;"><span style="font-size:24px;">🚀</span>' +
+        '<div style="flex:1;"><strong>Save ' + s.savings + ' DB</strong>' +
+        '<div class="task-meta">earning ' + s.savingsRate + ' extra Bucks every day — it keeps going up every 100!</div></div>' +
+        '<strong>You’re here! 🎉</strong></div>';
+    }
+
+    var mover = s.pendingRequest
+      ? '<div class="card card-pink" style="margin-top:16px; text-align:center;">' +
+          '<div style="font-size:36px;">📬</div>' +
+          '<div class="card-title">One thing at a time!</div>' +
+          '<p class="muted">Your Bucks are waiting on a grown-up’s answer to your spend request. You can move Bucks again after that.</p>' +
+        '</div>'
+      : '<div class="card" style="margin-top:16px;">' +
+          '<div class="card-title">Move my Bucks 🔀</div>' +
+          '<p class="muted">Pick how many, then choose where they go.</p>' +
+          '<div style="display:flex; align-items:center; justify-content:center; gap:14px; margin:14px 0;">' +
+            '<button class="stepper-btn minus" id="amt-dec" ' + (saveAmt <= 5 ? 'disabled' : '') + ' aria-label="Less">−</button>' +
+            '<span class="big-number" style="font-size:40px; min-width:110px; text-align:center;">' + saveAmt + ' DB</span>' +
+            '<button class="stepper-btn" id="amt-inc" aria-label="More">+</button>' +
+          '</div>' +
+          '<div style="display:flex; gap:10px; flex-wrap:wrap;">' +
+            '<button class="btn btn-primary btn-big" id="btn-save-in" style="flex:1;" ' + (s.childBalance <= 0 ? 'disabled' : '') + '>Put into savings 🐷</button>' +
+            '<button class="btn btn-big" id="btn-save-out" style="flex:1;" ' + (s.savings <= 0 ? 'disabled' : '') + '>Take out 💸</button>' +
+          '</div>' +
+        '</div>';
+
+    viewEl.innerHTML =
+      '<div class="card card-yellow" style="text-align:center;">' +
+        '<div style="font-size:52px;" class="animate-bounce-soft">🐷</div>' +
+        '<div class="label">My Savings</div>' +
+        '<div class="balance-display animate-pop">' + s.savings + '</div>' +
+        '<div class="card-title">Dada Bucks saved 🪙</div>' +
+        '<p class="muted" style="margin:8px 0 0;">Spend Bucks: <strong style="color:#1A1A2E;">' + s.childBalance + ' DB</strong></p>' +
+      '</div>' +
+      '<div class="card card-mint" style="margin-top:16px;">' +
+        '<div class="card-title">How growing works 🌱</div>' +
+        '<p class="muted" style="margin:8px 0 0;">Every <strong style="color:#1A1A2E;">100 Bucks</strong> you keep in savings earns you ' +
+        '<strong style="color:#1A1A2E;">1 extra Buck every day</strong> — all by itself! The extra Bucks land in your savings too, so it grows faster and faster. That’s called <strong style="color:#1A1A2E;">interest</strong>.</p>' +
+        '<div style="display:flex; justify-content:space-between; align-items:baseline; margin-top:14px;">' +
+          '<span class="label">You earn now</span>' +
+          '<span class="big-number" style="font-size:30px; color:#16a34a;">+' + s.savingsRate + ' DB / day</span>' +
+        '</div>' +
+        '<div class="progress" style="margin-top:8px;"><div class="progress-fill" style="width:' + pct + '%;"></div></div>' +
+        '<p class="muted" style="margin:8px 0 0;">' +
+          (s.savingsRate === 0
+            ? 'Save ' + toNext + ' more Bucks to start earning!'
+            : 'Save ' + toNext + ' more to earn ' + (s.savingsRate + 1) + ' a day!') +
+        '</p>' +
+        (s.interestEarned > 0
+          ? '<p style="font-weight:800; margin:12px 0 0;">🎉 Your savings have earned you ' + s.interestEarned + ' DB so far — free Bucks, just for being patient!</p>'
+          : '') +
+      '</div>' +
+      '<div class="stack" style="gap:10px; margin-top:16px;">' + ladder + '</div>' +
+      mover;
+
+    if (!s.pendingRequest) {
+      var dec = document.getElementById('amt-dec');
+      var inc = document.getElementById('amt-inc');
+      if (dec) dec.addEventListener('click', function () { saveAmt = Math.max(5, saveAmt - 5); render(); });
+      if (inc) inc.addEventListener('click', function () { saveAmt += 5; render(); });
+      var inBtn = document.getElementById('btn-save-in');
+      var outBtn = document.getElementById('btn-save-out');
+      if (inBtn) inBtn.addEventListener('click', async function () {
+        var r = await Store.moveToSavings(CTX.profile.id, saveAmt);
+        if (!r.ok) { toast(r.reason); return; }
+        toast('Saved! Your piggy bank is growing 🐷');
+        refresh();
+      });
+      if (outBtn) outBtn.addEventListener('click', async function () {
+        var r = await Store.moveFromSavings(CTX.profile.id, saveAmt);
+        if (!r.ok) { toast(r.reason); return; }
+        toast('Moved back to your spend Bucks 💸');
+        refresh();
+      });
+    }
   }
 
   /* --------------------------------------------------------------- SHOP */
@@ -217,17 +325,49 @@
         }).join('') + '</div>'
       : '<p class="muted">Nothing yet — do a great job and watch this fill up! ⭐</p>';
 
+    var chosen = meAvatar || s.child.avatar;
+    var avatarGrid = '<div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:8px;">' +
+      Store.AVATARS.map(function (a) {
+        return '<button class="btn btn-small' + (a === chosen ? ' btn-primary' : '') + '" data-me-avatar="' + a +
+          '" style="font-size:24px; padding:8px 12px;">' + a + '</button>';
+      }).join('') + '</div>';
+
     viewEl.innerHTML =
       '<div class="card card-cyan" style="text-align:center;">' +
         '<div class="avatar-big">' + esc(s.child.avatar) + '</div>' +
         '<div class="card-title">' + esc(s.child.name) + '</div>' +
         '<div class="label" style="margin-top:6px;">My Bucks</div>' +
         '<div class="big-number" style="font-size:48px;">' + s.childBalance + ' DB</div>' +
+        '<p class="muted" style="margin:4px 0 0;">🐷 In savings: <strong style="color:#1A1A2E;">' + s.savings + ' DB</strong></p>' +
+      '</div>' +
+      '<div class="card" style="margin-top:16px;">' +
+        '<div class="card-title">My profile ✏️</div>' +
+        '<label class="field" style="margin-top:12px;"><span class="label">My name</span>' +
+          '<input class="input" id="me-name" value="' + esc(s.child.name) + '" maxlength="60"></label>' +
+        '<div class="label" style="margin-top:12px;">My picture</div>' +
+        avatarGrid +
+        '<button class="btn btn-primary" id="me-save" style="margin-top:14px;">Save my profile</button>' +
       '</div>' +
       '<div class="card" style="margin-top:16px;">' +
         '<div class="card-title">My history 📜</div>' +
         '<div style="margin-top:12px;">' + tx + '</div>' +
       '</div>';
+
+    viewEl.querySelectorAll('[data-me-avatar]').forEach(function (btn) {
+      btn.addEventListener('click', function () { meAvatar = btn.getAttribute('data-me-avatar'); render(); });
+    });
+    document.getElementById('me-save').addEventListener('click', async function () {
+      var r = await Store.updateMyProfile({
+        displayName: document.getElementById('me-name').value,
+        avatar: chosen
+      });
+      if (!r.ok) { toast(r.reason); return; }
+      meAvatar = null;
+      document.getElementById('whoami').textContent =
+        (CTX.profile.avatar || '😀') + ' ' + (CTX.profile.display_name || 'Kid');
+      toast('Profile saved! ✨');
+      refresh();
+    });
   }
 
   /* --------------------------------------------------------------- boot */
