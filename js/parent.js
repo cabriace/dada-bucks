@@ -8,7 +8,9 @@
  * Requires a signed-in parent/co-parent: boot() bounces anyone else to
  * index.html. Data comes from Supabase via the Store; refresh() reloads
  * the snapshot for the currently selected child plus the family's
- * pending spend requests and pending child link requests, then renders.
+ * pending spend requests, pending link requests (children + co-parents)
+ * and the family members list, then renders. Pending co-parents bounce
+ * to index.html (waiting screen) — they never reach this page.
  * Realtime updates (Store.subscribe) and window focus both re-refresh,
  * so a request a child sends from their iPad appears here on its own.
  *
@@ -28,7 +30,9 @@
   var CTX = null;        // Store context (user, profile, family, children)
   var S = null;          // snapshot for the selected child (Store.loadSnapshot)
   var PENDING = [];      // family-wide pending spend requests
-  var LINKS = [];        // family-wide pending child link requests
+  var LINKS = [];        // pending link requests (children + co-parents)
+  var MEMBERS = [];      // all family profiles (admin/co-parents/children)
+  var REMOVE_TARGET = null; // {id, name, kind:'child'|'coparent'} being removed
   var refreshing = false;
   var myAvatar = null;   // avatar chosen in the Settings profile editor
 
@@ -86,11 +90,13 @@
       var results = await Promise.all([
         childId ? Store.loadSnapshot(childId) : Promise.resolve(null),
         Store.listPendingRequests(),
-        Store.listPendingChildren()
+        Store.listPendingMembers(),
+        Store.listFamilyMembers()
       ]);
       S = results[0];
       PENDING = results[1];
       LINKS = results[2];
+      MEMBERS = results[3];
       render();
     } catch (e) {
       toast(e.message || 'Could not load — check your connection.');
@@ -159,8 +165,10 @@
     if (!LINKS.length) return '';
     return '<div class="card card-pink" style="margin-bottom:16px;">' +
       '<div class="label">Waiting for you</div>' +
-      '<div class="card-title">' + LINKS.length + (LINKS.length === 1 ? ' child wants' : ' children want') + ' to join!</div>' +
-      '<p class="muted">' + LINKS.map(function (c) { return esc(c.display_name || 'A child'); }).join(', ') +
+      '<div class="card-title">' + LINKS.length + (LINKS.length === 1 ? ' person wants' : ' people want') + ' to join!</div>' +
+      '<p class="muted">' + LINKS.map(function (c) {
+        return esc((c.display_name || 'Someone') + (c.role === 'coparent' ? ' (co-parent)' : ' (child)'));
+      }).join(', ') +
       ' signed up with your linking code. Say yes (or no) in Settings.</p>' +
       '<button class="btn btn-primary" id="go-links">Review →</button></div>';
   }
@@ -350,17 +358,24 @@
 
   /* ---------------------------------------------------------- SETTINGS */
   function renderSettings() {
+    var isAdmin = CTX.profile.role === 'parent';
     var linkRows = LINKS.length
       ? LINKS.map(function (c) {
+          var isCo = c.role === 'coparent';
+          var canDecide = !isCo || isAdmin;
           return '<div class="chip" style="flex-wrap:wrap;">' +
-            '<span style="font-size:30px;">' + esc(c.avatar || '😀') + '</span>' +
-            '<div style="flex:1; min-width:140px;"><strong>' + esc(c.display_name || 'A child') + '</strong>' +
-            '<div class="task-meta">Signed up ' + fmtTime(new Date(c.created_at).getTime()) + '</div></div>' +
-            '<button class="btn btn-small btn-success" data-confirm="' + c.id + '">✅ Say yes</button>' +
-            '<button class="btn btn-small btn-danger" data-decline="' + c.id + '">❌ No</button>' +
+            '<span style="font-size:30px;">' + esc(c.avatar || (isCo ? '🧑‍🤝‍🧑' : '😀')) + '</span>' +
+            '<div style="flex:1; min-width:140px;"><strong>' + esc(c.display_name || (isCo ? 'A co-parent' : 'A child')) + '</strong> ' +
+            '<span class="badge">' + (isCo ? 'Co-Parent' : 'Child') + '</span>' +
+            '<div class="task-meta">Signed up ' + fmtTime(new Date(c.created_at).getTime()) +
+            (isCo && !canDecide ? ' · only the family admin can approve co-parents' : '') + '</div></div>' +
+            (canDecide
+              ? '<button class="btn btn-small btn-success" data-confirm="' + c.id + '">✅ Say yes</button>' +
+                '<button class="btn btn-small btn-danger" data-decline="' + c.id + '">❌ No</button>'
+              : '') +
           '</div>';
         }).join('')
-      : '<p class="muted">No children waiting right now. When a child signs up with your linking code, they’ll appear here for your yes.</p>';
+      : '<p class="muted">Nobody waiting right now. When a child or co-parent signs up with your linking code, they’ll appear here — nobody joins on the code alone.</p>';
 
     // Hub section: Family (linking code + rotate).
     var familyCard =
@@ -370,7 +385,8 @@
         '<div class="big-number" style="font-size:44px; letter-spacing:0.12em; margin-top:4px;">' +
           esc((CTX.family && CTX.family.linking_code) || '••••••••') + '</div>' +
         '<p class="muted" style="margin:8px 0 0;">Signed in as ' + esc(CTX.profile.display_name || '') +
-          ' (' + (CTX.profile.role === 'coparent' ? 'Co-Parent' : 'Parent') + ').</p>' +
+          ' (' + (CTX.profile.role === 'coparent' ? 'Co-Parent' : 'Family admin') + ').' +
+          (isAdmin ? ' As admin, you approve co-parents and can remove family members below.' : '') + '</p>' +
         '<button class="btn" id="btn-rotate-code" style="margin-top:12px;">Make a new linking code</button>' +
         '<p class="muted" style="margin:8px 0 0;">Use this if the code was shared too widely. The old code stops working right away; everyone already linked stays linked.</p>' +
       '</div>';
@@ -378,7 +394,7 @@
     var linksCard =
       '<div class="card card-pink" data-settings-section="family">' +
         '<div class="card-title">Link requests</div>' +
-        '<p class="muted">Children who signed up with your code wait here until you say yes.</p>' +
+        '<p class="muted">Children and co-parents who signed up with your code wait here. Children need any grown-up’s yes; co-parents need the family admin’s yes.</p>' +
         '<div class="stack" style="gap:10px;">' + linkRows + '</div>' +
       '</div>';
 
@@ -427,32 +443,56 @@
         '<button class="btn btn-danger" id="pf-delete-account" style="margin-top:10px;">Delete my account</button>' +
       '</div>';
 
-    // Hub section: Family (linked children + remove a child account).
-    var childRows = CTX.children.length
-      ? CTX.children.map(function (c) {
-          return '<div class="chip"><span style="font-size:28px;">' + esc(c.avatar || '😀') + '</span>' +
-            '<div style="flex:1;"><strong>' + esc(c.display_name || 'Kid') + '</strong>' +
-            '<div class="task-meta">Linked child account</div></div></div>';
+    // Hub section: Family members (admin / co-parents / children) with
+    // per-person remove actions. Removing deletes that account entirely
+    // (child Bucks return to the vault); co-parent removal is admin-only.
+    function roleBadge(m) {
+      if (m.role === 'parent') return 'Admin';
+      if (m.role === 'coparent') return 'Co-Parent';
+      return 'Child';
+    }
+    var activeMembers = MEMBERS.filter(function (m) { return m.link_status === 'active'; });
+    var memberRows = activeMembers.length
+      ? activeMembers.map(function (m) {
+          var isSelf = m.id === CTX.profile.id;
+          var canRemove = !isSelf && m.role !== 'parent' &&
+            (m.role === 'child' || (m.role === 'coparent' && isAdmin));
+          return '<div class="chip" style="flex-wrap:wrap;">' +
+            '<span style="font-size:28px;">' + esc(m.avatar || (m.role === 'child' ? '😀' : '🧑‍🤝‍🧑')) + '</span>' +
+            '<div style="flex:1; min-width:140px;"><strong>' + esc(m.display_name || 'Member') + '</strong>' +
+            (isSelf ? ' <span class="muted">(you)</span>' : '') +
+            ' <span class="badge">' + roleBadge(m) + '</span>' +
+            '<div class="task-meta">Joined ' + fmtTime(new Date(m.created_at).getTime()) + '</div></div>' +
+            (canRemove
+              ? '<button class="btn btn-small btn-danger" data-remove-member="' + m.id +
+                '" data-remove-kind="' + m.role + '" data-remove-name="' +
+                esc(m.display_name || 'this member') + '">Remove</button>'
+              : '') +
+          '</div>';
         }).join('')
-      : '<p class="muted">No children linked yet.</p>';
+      : '<p class="muted">No family members yet.</p>';
+    var removePanel = REMOVE_TARGET
+      ? '<div class="label" style="margin-top:18px; color:#dc2626;">Remove ' + esc(REMOVE_TARGET.name) + '?</div>' +
+        '<p class="muted" style="margin:6px 0 0;">This permanently deletes ' +
+        (REMOVE_TARGET.kind === 'child'
+          ? 'that child’s account. Their Bucks return to the vault.'
+          : 'that co-parent’s account. They will not be able to sign back in.') +
+        ' If the linking code may have leaked, make a new code afterwards too.</p>' +
+        '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:10px;">' +
+          '<input class="input" id="rm-pass" type="password" placeholder="Your password" autocomplete="current-password" style="flex:1; min-width:160px;">' +
+          '<input class="input" id="rm-confirm" placeholder="Type DELETE" autocomplete="off" style="flex:1; min-width:130px;">' +
+        '</div>' +
+        '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:10px;">' +
+          '<button class="btn btn-danger" id="btn-remove-member">Remove permanently</button>' +
+          '<button class="btn" id="btn-remove-cancel">Cancel</button>' +
+        '</div>'
+      : '<p class="muted" style="margin:12px 0 0;">Wrong person got in through a leaked code? Remove them here, then make a new linking code above.' +
+        (isAdmin ? '' : ' Co-parent removal is the family admin’s job.') + '</p>';
     var childrenCard =
       '<div class="card" data-settings-section="family">' +
-        '<div class="card-title">Linked children</div>' +
-        '<div class="stack" style="gap:10px; margin-top:10px;">' + childRows + '</div>' +
-        (CTX.children.length
-          ? '<div class="label" style="margin-top:18px; color:#dc2626;">Remove a child account</div>' +
-            '<p class="muted" style="margin:6px 0 0;">Permanently deletes that child’s account. Their Bucks return to the vault.</p>' +
-            '<label class="field" style="margin-top:10px;"><span class="label">Child</span>' +
-              '<select class="input" id="rm-child">' +
-                CTX.children.map(function (c) {
-                  return '<option value="' + c.id + '">' + esc((c.avatar || '😀') + ' ' + (c.display_name || 'Kid')) + '</option>';
-                }).join('') + '</select></label>' +
-            '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:10px;">' +
-              '<input class="input" id="rm-pass" type="password" placeholder="Your password" autocomplete="current-password" style="flex:1; min-width:160px;">' +
-              '<input class="input" id="rm-confirm" placeholder="Type DELETE" autocomplete="off" style="flex:1; min-width:130px;">' +
-            '</div>' +
-            '<button class="btn btn-danger" id="btn-remove-child" style="margin-top:10px;">Remove child account</button>'
-          : '') +
+        '<div class="card-title">Family members</div>' +
+        '<div class="stack" style="gap:10px; margin-top:10px;">' + memberRows + '</div>' +
+        removePanel +
       '</div>';
 
     if (!S) {
@@ -707,18 +747,42 @@
       toast('New linking code: ' + r.code);
       render();
     });
-    var remove = document.getElementById('btn-remove-child');
+    viewEl.querySelectorAll('[data-remove-member]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        REMOVE_TARGET = {
+          id: btn.getAttribute('data-remove-member'),
+          kind: btn.getAttribute('data-remove-kind'),
+          name: btn.getAttribute('data-remove-name')
+        };
+        render();
+      });
+    });
+    var cancel = document.getElementById('btn-remove-cancel');
+    if (cancel) cancel.addEventListener('click', function () {
+      REMOVE_TARGET = null;
+      render();
+    });
+    var remove = document.getElementById('btn-remove-member');
     if (remove) remove.addEventListener('click', async function () {
+      if (!REMOVE_TARGET) return;
       if (document.getElementById('rm-confirm').value.trim() !== 'DELETE') {
         toast('Type DELETE to confirm.'); return;
       }
-      var sel = document.getElementById('rm-child');
-      var name = sel.options[sel.selectedIndex].textContent;
-      if (!confirm('Remove ' + name + ' permanently? Their Bucks return to the vault.')) return;
-      var r = await Store.deleteChildAccount(sel.value, document.getElementById('rm-pass').value);
+      var target = REMOVE_TARGET;
+      if (!confirm('Remove ' + target.name + ' permanently? This deletes their account and cannot be undone.')) return;
+      var password = document.getElementById('rm-pass').value;
+      var r = target.kind === 'child'
+        ? await Store.deleteChildAccount(target.id, password)
+        : await Store.removeCoparent(target.id, password);
       if (!r.ok) { toast(r.reason); return; }
+      REMOVE_TARGET = null;
       CTX = await Store.loadContext();
-      toast('Child account removed.');
+      toast(target.name + ' removed.');
+      // They knew the linking code — offer a fresh one right away.
+      if (confirm(target.name + ' knew the linking code. Make a new linking code now so the old one stops working?')) {
+        var rr = await Store.rotateLinkingCode();
+        toast(rr.ok ? 'New linking code: ' + rr.code : rr.reason);
+      }
       refresh();
     });
   }
@@ -726,18 +790,17 @@
   function wireLinkButtons() {
     viewEl.querySelectorAll('[data-confirm]').forEach(function (btn) {
       btn.addEventListener('click', async function () {
-        var r = await Store.confirmChild(btn.getAttribute('data-confirm'));
+        var r = await Store.confirmMember(btn.getAttribute('data-confirm'));
         if (!r.ok) { toast(r.reason); return; }
-        // Reload the context so the newly confirmed child joins the switcher.
         CTX = await Store.loadContext();
-        toast('Linked! Their Bucks are open. 🎉');
+        toast(r.role === 'coparent' ? 'Co-parent linked! 🎉' : 'Linked! Their Bucks are open. 🎉');
         refresh();
       });
     });
     viewEl.querySelectorAll('[data-decline]').forEach(function (btn) {
       btn.addEventListener('click', async function () {
-        if (!confirm('Decline this link request? The child will not be able to use Dada Bucks.')) return;
-        var r = await Store.declineChild(btn.getAttribute('data-decline'));
+        if (!confirm('Decline this link request? They will not be able to use Dada Bucks with this family.')) return;
+        var r = await Store.declineMember(btn.getAttribute('data-decline'));
         toast(r.ok ? 'Link request declined.' : r.reason);
         refresh();
       });
@@ -750,6 +813,7 @@
     if (!session) { window.location.replace('index.html'); return; }
     CTX = await Store.loadContext();
     if (!CTX || !CTX.profile) { window.location.replace('index.html'); return; }
+    if (CTX.profile.link_status === 'pending') { window.location.replace('index.html'); return; }
     if (CTX.profile.role === 'child') { window.location.replace('kid.html'); return; }
 
     document.getElementById('whoami').textContent =
