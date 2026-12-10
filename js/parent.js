@@ -36,6 +36,7 @@
   var refreshing = false;
   var myAvatar = null;   // avatar chosen in the Settings profile editor
   var txExpanded = false; // transaction history: recent 5, expandable
+  var settingsPage = null; // Settings hub: null = hub root, else sub-page id
 
   var tabsEl = document.getElementById('tabs');
   var viewEl = document.getElementById('view');
@@ -169,7 +170,11 @@
         t.label + badge + '</button>';
     }).join('');
     tabsEl.querySelectorAll('[data-tab]').forEach(function (btn) {
-      btn.addEventListener('click', function () { activeTab = btn.getAttribute('data-tab'); render(); });
+      btn.addEventListener('click', function () {
+        activeTab = btn.getAttribute('data-tab');
+        if (activeTab === 'settings') settingsPage = null; // tab tap → hub root
+        render();
+      });
     });
   }
 
@@ -282,7 +287,11 @@
 
   function wireBanner() {
     var b = document.getElementById('go-links');
-    if (b) b.addEventListener('click', function () { activeTab = 'settings'; render(); });
+    if (b) b.addEventListener('click', function () {
+      activeTab = 'settings';
+      settingsPage = 'family'; // land on the link requests
+      render();
+    });
   }
 
   /* ------------------------------------------------------------- EARN */
@@ -449,10 +458,11 @@
         '<button class="btn btn-primary" id="pf-save" style="margin-top:14px;">Save my profile</button>' +
       '</div>';
 
-    // Hub section: Account & Security (email, password, delete account).
-    var accountCard =
-      '<div class="card" data-settings-section="account-security">' +
-        '<div class="card-title">Account &amp; security 🔑</div>' +
+    // Hub sub-pages: Account Details (profile + email) and Security
+    // (password, with delete-account danger zone at the very bottom).
+    var emailCard =
+      '<div class="card" data-settings-section="account-details">' +
+        '<div class="card-title">My email 📧</div>' +
         '<div class="label" style="margin-top:12px;">Email</div>' +
         '<p style="font-weight:800; margin:4px 0 0;">' + esc((CTX.user && CTX.user.email) || '') + '</p>' +
         '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:10px;">' +
@@ -460,14 +470,24 @@
           '<button class="btn" id="pf-email-save">Change email</button>' +
         '</div>' +
         '<p class="muted" style="margin:8px 0 0;">We’ll email confirmation link(s) — the address only changes once they are clicked.</p>' +
-        '<div class="label" style="margin-top:18px;">Change my password</div>' +
+      '</div>';
+
+    var securityCard =
+      '<div class="card" data-settings-section="security">' +
+        '<div class="card-title">Password 🔐</div>' +
+        '<div class="label" style="margin-top:12px;">Change my password</div>' +
         '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:8px;">' +
           '<input class="input" id="pf-pass1" type="password" placeholder="New password (' + Store.PASSWORD_MIN + '+ characters)" autocomplete="new-password" style="flex:1; min-width:170px;">' +
           '<input class="input" id="pf-pass2" type="password" placeholder="Type it again" autocomplete="new-password" style="flex:1; min-width:170px;">' +
         '</div>' +
         '<button class="btn" id="pf-pass-save" style="margin-top:10px;">Change password</button>' +
         '<p class="muted" style="margin:8px 0 0;">Takes effect right away — use the new password next time you sign in, on every device. Existing shorter passwords keep working until changed.</p>' +
-        '<div class="label" style="margin-top:22px; color:#dc2626;">Danger zone</div>' +
+      '</div>';
+
+    var dangerCard =
+      '<div class="card card-pink" data-settings-section="security">' +
+        '<div class="card-title">Danger zone ⚠️</div>' +
+        '<div class="label" style="margin-top:12px; color:#dc2626;">Delete account</div>' +
         '<p class="muted" style="margin:6px 0 0;">Delete my account permanently. If other family members are still linked, this is refused so nobody gets stranded — remove them first.</p>' +
         '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:10px;">' +
           '<input class="input" id="pf-del-pass" type="password" placeholder="Your password" autocomplete="current-password" style="flex:1; min-width:160px;">' +
@@ -528,132 +548,258 @@
         removePanel +
       '</div>';
 
-    if (!S) {
-      viewEl.innerHTML =
-        '<h2 class="section-title" style="color:#fff; margin-bottom:16px;">Settings ⚙️</h2>' +
-        '<div class="stack">' + familyCard + linksCard + childrenCard + profileCard + accountCard + '</div>';
-      wireLinkButtons();
-      wireProfileCard();
-      wireFamilyCards();
-      return;
+    // Child-dependent cards (only once a child is linked).
+    var vaultCard = '', strikesCard = '', tasksCard = '', treatsCard = '', historyCard = '';
+    if (S) {
+      vaultCard =
+        '<div class="card card-cream">' +
+          '<div class="card-title">The Vault — max Bucks</div>' +
+          '<p class="muted">Your family has <strong style="color:#1A1A2E;">' + S.vaultCap + ' Dada Bucks</strong> in total — ' +
+            S.vault + ' sitting in the vault, the rest out with your kids (spend Bucks + savings). ' +
+            'Raise the max and the new Bucks appear in the vault. Lower it (down to what’s already out there) and the extra comes out of the vault.</p>' +
+          '<div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end;">' +
+            '<label class="field"><span class="label">Max Dada Bucks</span>' +
+            '<input class="input num" type="number" min="1" id="vc-cap" value="' + S.vaultCap + '" style="width:130px;"></label>' +
+            '<button class="btn btn-primary" id="vc-save">Save max</button>' +
+          '</div>' +
+        '</div>';
+
+      strikesCard =
+        '<div class="card">' +
+          '<div class="card-title">Strikes — ' + esc(S.child.name) + '</div>' +
+          '<div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin:10px 0;">' +
+            strikeBadges(S.day.strikes) +
+            '<span class="muted">' + S.day.strikes + ' of ' + Store.MAX_STRIKES + ' today</span>' +
+          '</div>' +
+          '<button class="btn" id="btn-strike-reset-2">Reset today’s strikes</button>' +
+        '</div>';
+
+      var taskRows = S.tasks.map(function (t) {
+        return '<div class="chip" style="flex-wrap:wrap;">' +
+          '<span style="font-size:26px;">' + esc(t.icon) + '</span>' +
+          '<input class="input" style="flex:1; min-width:150px;" value="' + esc(t.name) + '" data-tf="name" data-id="' + t.id + '" aria-label="Task name">' +
+          '<label class="field"><span class="label">Icon</span><input class="input num" style="width:64px;" value="' + esc(t.icon) + '" data-tf="icon" data-id="' + t.id + '"></label>' +
+          '<label class="field"><span class="label">Payout DB</span><input class="input num" type="number" min="1" value="' + t.payout + '" data-tf="payout" data-id="' + t.id + '"></label>' +
+          '<label class="field"><span class="label">Max / day</span><input class="input num" type="number" min="1" value="' + t.max + '" data-tf="max" data-id="' + t.id + '"></label>' +
+          '<button class="btn btn-small btn-primary" data-tsave="' + t.id + '">Save</button>' +
+          '<button class="btn btn-small btn-danger" data-tdel="' + t.id + '">Delete</button>' +
+        '</div>';
+      }).join('');
+
+      tasksCard =
+        '<div class="card card-cream">' +
+          '<div class="card-title">Tasks &amp; payouts</div>' +
+          '<p class="muted">Change what a job pays and how often it can be done each day.</p>' +
+          '<div class="stack" style="gap:10px;">' + taskRows + '</div>' +
+          '<div class="chip" style="flex-wrap:wrap; margin-top:12px; background:#FFF6D6;">' +
+            '<input class="input" style="flex:1; min-width:150px;" id="nt-name" placeholder="New task name">' +
+            '<input class="input num" style="width:64px;" id="nt-icon" placeholder="⭐" maxlength="4">' +
+            '<input class="input num" type="number" min="1" id="nt-payout" placeholder="DB">' +
+            '<input class="input num" type="number" min="1" id="nt-max" placeholder="Max">' +
+            '<button class="btn btn-small btn-success" id="nt-add">+ Add task</button>' +
+          '</div>' +
+        '</div>';
+
+      var itemRows = S.spendItems.map(function (it) {
+        return '<div class="chip" style="flex-wrap:wrap;">' +
+          '<span style="font-size:26px;">' + esc(it.icon) + '</span>' +
+          '<input class="input" style="flex:1; min-width:150px;" value="' + esc(it.name) + '" data-sf="name" data-id="' + it.id + '" aria-label="Treat name">' +
+          '<label class="field"><span class="label">Icon</span><input class="input num" style="width:64px;" value="' + esc(it.icon) + '" data-sf="icon" data-id="' + it.id + '"></label>' +
+          '<label class="field"><span class="label">Price DB</span><input class="input num" type="number" min="1" value="' + it.price + '" data-sf="price" data-id="' + it.id + '"></label>' +
+          '<label class="field"><span class="label">Unit</span><input class="input" style="width:110px;" value="' + esc(it.unit) + '" data-sf="unit" data-id="' + it.id + '"></label>' +
+          '<label class="field"><span class="label">Max qty</span><input class="input num" type="number" min="1" placeholder="—" value="' + (it.maxQty == null ? '' : it.maxQty) + '" data-sf="maxQty" data-id="' + it.id + '"></label>' +
+          '<button class="btn btn-small btn-primary" data-ssave="' + it.id + '">Save</button>' +
+          '<button class="btn btn-small btn-danger" data-sdel="' + it.id + '">Delete</button>' +
+        '</div>';
+      }).join('');
+
+      treatsCard =
+        '<div class="card card-cyan">' +
+          '<div class="card-title">Shop treats</div>' +
+          '<p class="muted">Change treat prices, or add new ones.</p>' +
+          '<div class="stack" style="gap:10px;">' + itemRows + '</div>' +
+          '<div class="chip" style="flex-wrap:wrap; margin-top:12px; background:#A6EFFF;">' +
+            '<input class="input" style="flex:1; min-width:150px;" id="ns-name" placeholder="New treat name">' +
+            '<input class="input num" style="width:64px;" id="ns-icon" placeholder="🎁" maxlength="4">' +
+            '<input class="input num" type="number" min="1" id="ns-price" placeholder="DB">' +
+            '<input class="input" style="width:110px;" id="ns-unit" placeholder="each">' +
+            '<button class="btn btn-small btn-success" id="ns-add">+ Add treat</button>' +
+          '</div>' +
+        '</div>';
+
+      historyCard =
+        '<div class="card">' +
+          '<div class="card-title">Transaction history — ' + esc(S.child.name) + '</div>' +
+          '<div style="margin-top:12px;">' + txListHtml(S.transactions) + '</div>' +
+        '</div>';
     }
 
-    var vaultCard =
-      '<div class="card card-cream">' +
-        '<div class="card-title">The Vault — max Bucks</div>' +
-        '<p class="muted">Your family has <strong style="color:#1A1A2E;">' + S.vaultCap + ' Dada Bucks</strong> in total — ' +
-          S.vault + ' sitting in the vault, the rest out with your kids (spend Bucks + savings). ' +
-          'Raise the max and the new Bucks appear in the vault. Lower it (down to what’s already out there) and the extra comes out of the vault.</p>' +
-        '<div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end;">' +
-          '<label class="field"><span class="label">Max Dada Bucks</span>' +
-          '<input class="input num" type="number" min="1" id="vc-cap" value="' + S.vaultCap + '" style="width:130px;"></label>' +
-          '<button class="btn btn-primary" id="vc-save">Save max</button>' +
+    // Hub root vs sub-page. settingsPage survives refresh re-renders, so
+    // a realtime/focus refresh never kicks the user out of a sub-page.
+    var titles = {
+      account: '👤 Account Details',
+      security: '🔐 Security',
+      family: '👨‍👩‍👧 Family',
+      vault: '🏦 Vault &amp; Rules',
+      tasks: '⭐ Tasks &amp; Payouts',
+      treats: '🍬 Edit Treats',
+      history: '📜 Transaction History'
+    };
+    var childPages = { vault: true, tasks: true, treats: true, history: true };
+    var page = settingsPage;
+    if (!page || !titles[page] || (childPages[page] && !S)) page = null;
+
+    if (page) {
+      var bodies = {
+        account: profileCard + emailCard,
+        security: securityCard + dangerCard,
+        family: familyCard + linksCard + childrenCard,
+        vault: vaultCard + strikesCard,
+        tasks: tasksCard,
+        treats: treatsCard,
+        history: historyCard
+      };
+      viewEl.innerHTML =
+        '<div class="hub-subhead">' +
+          '<button class="hub-back" id="hub-back">‹ Settings</button>' +
+          '<h2 class="section-title" style="color:#fff;">' + titles[page] + '</h2>' +
         '</div>' +
+        '<div class="stack">' + bodies[page] + '</div>';
+    } else {
+      settingsPage = null;
+      viewEl.innerHTML = settingsHubHtml(isAdmin);
+    }
+    wireSettingsPage();
+  }
+
+  function hubRow(page, icon, iconClass, label, sub, badge, disabled) {
+    return '<button class="hub-row" data-settings-page="' + page + '"' +
+      (disabled ? ' disabled' : '') + '>' +
+      '<span class="hub-row-icon ' + iconClass + '" aria-hidden="true">' + icon + '</span>' +
+      '<span class="hub-row-main"><span class="hub-row-label">' + label + '</span>' +
+      (sub ? '<span class="hub-row-sub">' + sub + '</span>' : '') + '</span>' +
+      (badge ? '<span class="hub-badge" aria-label="' + badge + ' waiting">' + badge + '</span>' : '') +
+      '<span class="hub-chevron" aria-hidden="true">›</span>' +
+    '</button>';
+  }
+
+  function settingsHubHtml(isAdmin) {
+    var roleLabel = isAdmin ? 'Admin' : 'Co-Parent';
+    var email = (CTX.user && CTX.user.email) || '';
+    var noChildSub = 'Link a child first';
+    return '<h2 class="section-title" style="color:#fff; margin-bottom:16px;">Settings ⚙️</h2>' +
+
+      '<button class="card card-cyan hub-profile" data-settings-page="account">' +
+        '<span class="hub-avatar" aria-hidden="true">' + esc(CTX.profile.avatar || '🦸') + '</span>' +
+        '<span class="hub-row-main">' +
+          '<span class="hub-profile-name">' + esc(CTX.profile.display_name || 'Grown-up') + '</span>' +
+          '<span class="hub-profile-sub">' + roleLabel + (email ? ' · ' + esc(email) : '') + '</span>' +
+        '</span>' +
+        '<span class="hub-chevron" aria-hidden="true">›</span>' +
+      '</button>' +
+
+      '<div class="hub-group-title">General</div>' +
+      '<div class="hub-list">' +
+        hubRow('account', '👤', 'hub-icon-cyan', 'Account Details', 'Name, picture, phone &amp; email') +
+        hubRow('security', '🔐', 'hub-icon-pink', 'Security', 'Password &amp; delete account') +
+        hubRow('family', '👨‍👩‍👧', 'hub-icon-yellow', 'Family',
+          'Linking code, requests &amp; members', LINKS.length || 0) +
+      '</div>' +
+
+      '<div class="hub-group-title">Family &amp; Bucks</div>' +
+      (S ? '' : '<div class="card card-cream" style="margin-bottom:12px;">' +
+        '<div class="card-title">No kids linked yet 🧒</div>' +
+        '<p class="muted" style="margin:6px 0 0;">Share your linking code from <strong style="color:#1A1A2E;">Family</strong> above. ' +
+        'Vault, tasks, treats and history open up once a child is linked.</p></div>') +
+      '<div class="hub-list">' +
+        hubRow('vault', '🏦', '', 'Vault &amp; Rules',
+          S ? 'Max ' + S.vaultCap + ' DB · ' + S.vault + ' in the vault' : noChildSub, 0, !S) +
+        hubRow('tasks', '⭐', 'hub-icon-yellow', 'Tasks &amp; Payouts',
+          S ? S.tasks.length + ' tasks for ' + esc(S.child.name) : noChildSub, 0, !S) +
+        hubRow('treats', '🍬', 'hub-icon-cyan', 'Edit Treats',
+          S ? S.spendItems.length + ' treats in the shop' : noChildSub, 0, !S) +
+        hubRow('history', '📜', 'hub-icon-mint', 'Transaction History',
+          S ? 'Recent activity for ' + esc(S.child.name) : noChildSub, 0, !S) +
+      '</div>' +
+
+      '<div class="hub-group-title">Reset</div>' +
+      '<div class="hub-list">' +
+        '<button class="hub-row" id="btn-strike-reset-2"' + (S ? '' : ' disabled') + '>' +
+          '<span class="hub-row-icon hub-icon-mint" aria-hidden="true">🌈</span>' +
+          '<span class="hub-row-main"><span class="hub-row-label">Reset today’s strikes</span>' +
+          '<span class="hub-row-sub">' +
+            (S ? esc(S.child.name) + ': ' + S.day.strikes + ' of ' + Store.MAX_STRIKES + ' today' : noChildSub) +
+          '</span></span>' +
+        '</button>' +
+        '<button class="hub-row hub-row-danger" id="btn-reset-all"' + (S ? '' : ' disabled') + '>' +
+          '<span class="hub-row-icon" aria-hidden="true">♻️</span>' +
+          '<span class="hub-row-main"><span class="hub-row-label">Reset Bucks &amp; history</span>' +
+          '<span class="hub-row-sub">' +
+            (S ? 'Vault back to full (' + S.vaultCap + ' DB), stashes &amp; savings to 0' : noChildSub) +
+          '</span></span>' +
+        '</button>' +
       '</div>';
+  }
 
-    var taskRows = S.tasks.map(function (t) {
-      return '<div class="chip" style="flex-wrap:wrap;">' +
-        '<span style="font-size:26px;">' + esc(t.icon) + '</span>' +
-        '<input class="input" style="flex:1; min-width:150px;" value="' + esc(t.name) + '" data-tf="name" data-id="' + t.id + '" aria-label="Task name">' +
-        '<label class="field"><span class="label">Icon</span><input class="input num" style="width:64px;" value="' + esc(t.icon) + '" data-tf="icon" data-id="' + t.id + '"></label>' +
-        '<label class="field"><span class="label">Payout DB</span><input class="input num" type="number" min="1" value="' + t.payout + '" data-tf="payout" data-id="' + t.id + '"></label>' +
-        '<label class="field"><span class="label">Max / day</span><input class="input num" type="number" min="1" value="' + t.max + '" data-tf="max" data-id="' + t.id + '"></label>' +
-        '<button class="btn btn-small btn-primary" data-tsave="' + t.id + '">Save</button>' +
-        '<button class="btn btn-small btn-danger" data-tdel="' + t.id + '">Delete</button>' +
-      '</div>';
-    }).join('');
-
-    var itemRows = S.spendItems.map(function (it) {
-      return '<div class="chip" style="flex-wrap:wrap;">' +
-        '<span style="font-size:26px;">' + esc(it.icon) + '</span>' +
-        '<input class="input" style="flex:1; min-width:150px;" value="' + esc(it.name) + '" data-sf="name" data-id="' + it.id + '" aria-label="Treat name">' +
-        '<label class="field"><span class="label">Icon</span><input class="input num" style="width:64px;" value="' + esc(it.icon) + '" data-sf="icon" data-id="' + it.id + '"></label>' +
-        '<label class="field"><span class="label">Price DB</span><input class="input num" type="number" min="1" value="' + it.price + '" data-sf="price" data-id="' + it.id + '"></label>' +
-        '<label class="field"><span class="label">Unit</span><input class="input" style="width:110px;" value="' + esc(it.unit) + '" data-sf="unit" data-id="' + it.id + '"></label>' +
-        '<label class="field"><span class="label">Max qty</span><input class="input num" type="number" min="1" placeholder="—" value="' + (it.maxQty == null ? '' : it.maxQty) + '" data-sf="maxQty" data-id="' + it.id + '"></label>' +
-        '<button class="btn btn-small btn-primary" data-ssave="' + it.id + '">Save</button>' +
-        '<button class="btn btn-small btn-danger" data-sdel="' + it.id + '">Delete</button>' +
-      '</div>';
-    }).join('');
-
-    viewEl.innerHTML =
-      '<h2 class="section-title" style="color:#fff; margin-bottom:16px;">Settings ⚙️</h2>' +
-      '<div class="stack">' +
-
-      familyCard +
-      linksCard +
-      childrenCard +
-      profileCard +
-      accountCard +
-      vaultCard +
-
-      '<div class="card">' +
-        '<div class="card-title">Strikes — ' + esc(S.child.name) + '</div>' +
-        '<div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin:10px 0;">' +
-          strikeBadges(S.day.strikes) +
-          '<span class="muted">' + S.day.strikes + ' of ' + Store.MAX_STRIKES + ' today</span>' +
-        '</div>' +
-        '<button class="btn" id="btn-strike-reset-2">Reset today’s strikes</button>' +
-      '</div>' +
-
-      '<div class="card card-cream">' +
-        '<div class="card-title">Tasks &amp; payouts</div>' +
-        '<p class="muted">Change what a job pays and how often it can be done each day.</p>' +
-        '<div class="stack" style="gap:10px;">' + taskRows + '</div>' +
-        '<div class="chip" style="flex-wrap:wrap; margin-top:12px; background:#FFF6D6;">' +
-          '<input class="input" style="flex:1; min-width:150px;" id="nt-name" placeholder="New task name">' +
-          '<input class="input num" style="width:64px;" id="nt-icon" placeholder="⭐" maxlength="4">' +
-          '<input class="input num" type="number" min="1" id="nt-payout" placeholder="DB">' +
-          '<input class="input num" type="number" min="1" id="nt-max" placeholder="Max">' +
-          '<button class="btn btn-small btn-success" id="nt-add">+ Add task</button>' +
-        '</div>' +
-      '</div>' +
-
-      '<div class="card card-cyan">' +
-        '<div class="card-title">Shop treats</div>' +
-        '<p class="muted">Change treat prices, or add new ones.</p>' +
-        '<div class="stack" style="gap:10px;">' + itemRows + '</div>' +
-        '<div class="chip" style="flex-wrap:wrap; margin-top:12px; background:#A6EFFF;">' +
-          '<input class="input" style="flex:1; min-width:150px;" id="ns-name" placeholder="New treat name">' +
-          '<input class="input num" style="width:64px;" id="ns-icon" placeholder="🎁" maxlength="4">' +
-          '<input class="input num" type="number" min="1" id="ns-price" placeholder="DB">' +
-          '<input class="input" style="width:110px;" id="ns-unit" placeholder="each">' +
-          '<button class="btn btn-small btn-success" id="ns-add">+ Add treat</button>' +
-        '</div>' +
-      '</div>' +
-
-      '<div class="card">' +
-        '<div class="card-title">Transaction history — ' + esc(S.child.name) + '</div>' +
-        '<div style="margin-top:12px;">' + txListHtml(S.transactions) + '</div>' +
-      '</div>' +
-
-      '<div class="card card-pink">' +
-        '<div class="card-title">Start over</div>' +
-        '<p class="muted">Put the vault back to full (your max, currently ' + S.vaultCap + ' DB), every child’s stash and savings to 0, and clear requests, progress and history. Tasks, treats and accounts stay.</p>' +
-        '<button class="btn btn-danger" id="btn-reset-all">Reset Bucks &amp; history</button>' +
-      '</div>' +
-
-      '</div>';
-
+  function wireSettingsPage() {
+    viewEl.querySelectorAll('[data-settings-page]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        settingsPage = btn.getAttribute('data-settings-page');
+        render();
+        window.scrollTo(0, 0);
+      });
+    });
+    var back = document.getElementById('hub-back');
+    if (back) back.addEventListener('click', function () {
+      settingsPage = null;
+      render();
+      window.scrollTo(0, 0);
+    });
     wireLinkButtons();
     wireProfileCard();
     wireFamilyCards();
     wireTxToggle();
+    wireVaultCard();
+    wireTasksCard();
+    wireTreatsCard();
+    wireStrikeReset();
+    wireResetEconomy();
+  }
 
-    document.getElementById('vc-save').addEventListener('click', async function () {
+  function wireVaultCard() {
+    var save = document.getElementById('vc-save');
+    if (!save) return;
+    save.addEventListener('click', async function () {
       var r = await Store.setVaultCap(document.getElementById('vc-cap').value);
       if (!r.ok) { toast(r.reason); return; }
       toast('Vault max is now ' + r.cap + ' DB — the vault holds ' + r.vault + '. 🏦');
       refresh();
     });
+  }
 
-    document.getElementById('btn-strike-reset-2').addEventListener('click', async function () {
+  function wireStrikeReset() {
+    var btn = document.getElementById('btn-strike-reset-2');
+    if (!btn || !S) return;
+    btn.addEventListener('click', async function () {
       await Store.resetStrikes(currentChildId());
       toast('Strikes reset. Fresh start! 🌈');
       refresh();
     });
+  }
 
-    // Task row save/delete
+  function wireResetEconomy() {
+    var btn = document.getElementById('btn-reset-all');
+    if (!btn || !S) return;
+    btn.addEventListener('click', async function () {
+      if (confirm('Reset the Bucks? The vault goes back to full, every child’s stash and savings go to 0, and history is cleared.')) {
+        var rr = await Store.resetEconomy();
+        toast(rr.ok ? 'Fresh start! Vault is full again.' : rr.reason);
+        refresh();
+      }
+    });
+  }
+
+  function wireTasksCard() {
     viewEl.querySelectorAll('[data-tsave]').forEach(function (btn) {
       btn.addEventListener('click', async function () {
         var id = btn.getAttribute('data-tsave');
@@ -672,7 +818,8 @@
         if (confirm('Delete this task?')) { await Store.deleteTask(btn.getAttribute('data-tdel')); refresh(); }
       });
     });
-    document.getElementById('nt-add').addEventListener('click', async function () {
+    var add = document.getElementById('nt-add');
+    if (add) add.addEventListener('click', async function () {
       var r = await Store.addTask(
         document.getElementById('nt-name').value,
         document.getElementById('nt-icon').value,
@@ -682,8 +829,9 @@
       toast(r.ok ? 'Task added! ⭐' : r.reason);
       if (r.ok) refresh();
     });
+  }
 
-    // Spend item row save/delete
+  function wireTreatsCard() {
     viewEl.querySelectorAll('[data-ssave]').forEach(function (btn) {
       btn.addEventListener('click', async function () {
         var id = btn.getAttribute('data-ssave');
@@ -704,7 +852,8 @@
         if (confirm('Delete this treat?')) { await Store.deleteSpendItem(btn.getAttribute('data-sdel')); refresh(); }
       });
     });
-    document.getElementById('ns-add').addEventListener('click', async function () {
+    var add = document.getElementById('ns-add');
+    if (add) add.addEventListener('click', async function () {
       var r = await Store.addSpendItem(
         document.getElementById('ns-name').value,
         document.getElementById('ns-icon').value,
@@ -714,14 +863,6 @@
       );
       toast(r.ok ? 'Treat added! 🎁' : r.reason);
       if (r.ok) refresh();
-    });
-
-    document.getElementById('btn-reset-all').addEventListener('click', async function () {
-      if (confirm('Reset the Bucks? The vault goes back to full, every child’s stash and savings go to 0, and history is cleared.')) {
-        var rr = await Store.resetEconomy();
-        toast(rr.ok ? 'Fresh start! Vault is full again.' : rr.reason);
-        refresh();
-      }
     });
   }
 
