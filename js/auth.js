@@ -2,10 +2,12 @@
  * Dada Bucks — entry + onboarding logic (js/auth.js)
  * ---------------------------------------------------------------------------
  * Renders the screens on index.html:
- *   boot routing → role selection → parent sign-in/sign-up →
- *   child sign-in/sign-up → success screens (linking code / waiting) →
- *   finish-setup (signed in, but no profile — e.g. email confirmation
- *   interrupted sign-up).
+ *   boot routing (signed-in users skip straight to their dashboard;
+ *   password-recovery links take precedence over everything) →
+ *   logged-out landing page → Sign in (one form for everyone) OR
+ *   Create account → grown-up-or-child question → parent/child sign-up →
+ *   success screens (linking code / waiting) → finish-setup (signed in,
+ *   but no profile — e.g. email confirmation interrupted sign-up).
  *
  * Every account operation goes through js/store.js (Store.signUpParent,
  * Store.signUpChild, Store.signIn, …); this file only renders forms and
@@ -71,18 +73,68 @@
     window.location.replace('parent.html');
   }
 
+  var recoveryMode = /[#&]type=recovery/.test(window.location.hash || '');
+
   async function boot() {
+    if (recoveryMode) { showRecovery(); return; }
     var session = await Store.getSession();
-    if (!session) { showRoleSelect(); return; }
+    if (!session) { showLanding(); return; }
+    // Clean any auth tokens out of the URL bar (email-change landings).
+    if (/access_token=/.test(window.location.hash || '')) {
+      history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
     var context = await Store.loadContext();
     routeProfile(context && context.profile);
   }
 
-  /* --------------------------------------------------------- role select */
-  function showRoleSelect() {
+  // Recovery links can also arrive as an auth event after boot.
+  Store.onAuthChange(function (event) {
+    if (event === 'PASSWORD_RECOVERY' && !recoveryMode) {
+      recoveryMode = true;
+      showRecovery();
+    }
+  });
+
+  /* ------------------------------------------------------------- landing */
+  // Logged-out front door. Signed-in users never see this (boot routes
+  // them straight to parent.html / kid.html / waiting / finish-setup).
+  function showLanding() {
     setView(
-      '<h1 class="hero-title animate-pop">Welcome to<br>Dada Bucks! 🪙</h1>' +
-      '<p class="hero-sub">Earn Bucks for great jobs. Spend them on fun treats.<br>All pretend — all learning!</p>' +
+      '<h1 class="hero-title animate-pop">Dada Bucks! 🪙</h1>' +
+      '<p class="hero-sub">Kids earn pretend Bucks for chores and routines,<br>' +
+      'then spend them on fun treats — with a grown-up approving every spend.</p>' +
+      '<div style="display:flex; gap:12px; flex-wrap:wrap; justify-content:center; max-width:520px; margin:22px auto 0;">' +
+        '<button class="btn btn-primary btn-big" id="landing-signin" style="flex:1; min-width:200px;">Sign in</button>' +
+        '<button class="btn btn-big" id="landing-create" style="flex:1; min-width:200px;">Create account</button>' +
+      '</div>' +
+      '<p class="hero-sub" style="font-size:14px; margin-top:14px;">100% pretend currency. No real money, no banks, no cards — just learning.</p>' +
+      '<div class="grid" style="margin-top:26px; text-align:left;">' +
+        '<div class="card card-cream"><div style="font-size:40px;">🌟</div>' +
+          '<div class="card-title">Earn</div>' +
+          '<p class="muted">Make the bed, read a page, help with laundry — great jobs pay Dada Bucks out of the family Vault.</p></div>' +
+        '<div class="card card-cyan"><div style="font-size:40px;">🛒</div>' +
+          '<div class="card-title">Spend, with approval</div>' +
+          '<p class="muted">Kids build a treat list in the Shop and send it as a request. Nothing is spent until a grown-up says yes.</p></div>' +
+        '<div class="card card-mint"><div style="font-size:40px;">🐷</div>' +
+          '<div class="card-title">Save &amp; grow</div>' +
+          '<p class="muted">Bucks put into Savings earn a little interest every day — a first, friendly lesson in patience and responsibility.</p></div>' +
+      '</div>' +
+      '<div class="card" style="margin-top:16px; text-align:left;">' +
+        '<div class="card-title">How it works for parents</div>' +
+        '<p class="muted" style="margin-top:8px;"><strong>1.</strong> Create your account — you get a family linking code.<br>' +
+        '<strong>2.</strong> Your child signs up with that code, and you confirm them.<br>' +
+        '<strong>3.</strong> Award Bucks for jobs, approve treat requests, and watch savings grow. Strikes keep the day honest: strike 3 forfeits today’s earnings.</p>' +
+      '</div>'
+    );
+    document.getElementById('landing-signin').addEventListener('click', function () { showSignIn(); });
+    document.getElementById('landing-create').addEventListener('click', showCreateAccount);
+  }
+
+  /* ------------------------------------------------------ create account */
+  function showCreateAccount() {
+    setView(
+      '<h2 class="section-title" style="color:#fff; text-align:center;">Create account</h2>' +
+      '<p class="hero-sub">Who is this account for?</p>' +
       '<div class="role-grid">' +
         '<div class="card card-cream role-card animate-slide-in" id="role-parent" role="button" tabindex="0">' +
           '<div class="role-emoji">🧑‍🤝‍🧑</div>' +
@@ -96,30 +148,116 @@
           '<p class="muted">My Bucks &amp; the Shop</p>' +
           '<span class="btn btn-primary">Kids start here</span>' +
         '</div>' +
-      '</div>'
+      '</div>' +
+      backLink()
     );
+    wireBack(showLanding);
     document.getElementById('role-parent').addEventListener('click', function () { showParentAuth('signup'); });
     document.getElementById('role-child').addEventListener('click', function () { showChildAuth('signup'); });
+  }
+
+  /* ------------------------------------------------------------ sign in */
+  // ONE sign-in form for everyone; routing by role happens after.
+  function showSignIn(errorText, noticeText) {
+    setView(
+      '<h2 class="section-title" style="color:#fff; text-align:center;">Welcome back! 🪙</h2>' +
+      '<div class="card card-cream" style="max-width:520px; margin:18px auto 0;">' +
+        (noticeText ? '<p style="font-weight:800; color:#15803d; margin:0 0 12px;">' + esc(noticeText) + '</p>' : '') +
+        '<div class="field" style="margin-bottom:12px;"><span class="label">Email</span>' +
+          '<input class="input" id="si-email" type="email" autocomplete="email" placeholder="you@example.com"></div>' +
+        '<div class="field" style="margin-bottom:12px;"><span class="label">Password</span>' +
+          '<input class="input" id="si-password" type="password" autocomplete="current-password" placeholder="••••••••"></div>' +
+        errorNote(errorText) +
+        '<button class="btn btn-primary btn-big" id="si-submit" style="margin-top:8px;">Sign in</button>' +
+        '<p style="text-align:center; margin:14px 0 0;"><button class="btn btn-small" id="si-forgot">Forgot password?</button></p>' +
+        '<p class="muted" style="text-align:center; margin:12px 0 0;">New here? <button class="btn btn-small" id="si-create">Create account</button></p>' +
+      '</div>' +
+      backLink()
+    );
+    wireBack(showLanding);
+    document.getElementById('si-forgot').addEventListener('click', function () {
+      showForgotPassword(val('si-email'));
+    });
+    document.getElementById('si-create').addEventListener('click', showCreateAccount);
+    document.getElementById('si-submit').addEventListener('click', async function (ev) {
+      var email = val('si-email'), password = document.getElementById('si-password').value;
+      if (!email || !password) { toast('Add your email and password first.'); return; }
+      busy(ev.target, true);
+      try {
+        var signin = await Store.signIn(email, password);
+        if (!signin.ok) { showSignIn(signin.reason); return; }
+        var context = await Store.loadContext();
+        routeProfile(context && context.profile);
+      } catch (e) {
+        showSignIn(e.message || 'Something went wrong — try again.');
+      }
+    });
+  }
+
+  function showForgotPassword(prefillEmail) {
+    setView(
+      '<h2 class="section-title" style="color:#fff; text-align:center;">Forgot password? 🔑</h2>' +
+      '<div class="card card-cream" style="max-width:520px; margin:18px auto 0;">' +
+        '<p class="muted" style="margin-top:0;">Type the email on the account and we’ll send a link to set a new password.</p>' +
+        '<div class="field" style="margin-bottom:12px;"><span class="label">Email</span>' +
+          '<input class="input" id="fp-email" type="email" autocomplete="email" placeholder="you@example.com" value="' + esc(prefillEmail || '') + '"></div>' +
+        '<button class="btn btn-primary btn-big" id="fp-submit">Send reset link</button>' +
+      '</div>' +
+      backLink()
+    );
+    wireBack(function () { showSignIn(); });
+    document.getElementById('fp-submit').addEventListener('click', async function (ev) {
+      var email = val('fp-email');
+      if (!email) { toast('Add your email first.'); return; }
+      busy(ev.target, true);
+      var result = await Store.requestPasswordReset(email);
+      if (!result.ok) { busy(ev.target, false); toast(result.reason); return; }
+      setView(
+        '<div class="card card-mint animate-pop" style="max-width:520px; margin:26px auto 0; text-align:center;">' +
+          '<div style="font-size:52px;">📧</div>' +
+          '<div class="card-title">Check your email</div>' +
+          '<p class="muted" style="margin-top:8px;">If an account uses that email, a password-reset link is on its way. ' +
+          'Tap it and you’ll land back here to choose a new password.</p>' +
+        '</div>' + backLink()
+      );
+      wireBack(function () { showSignIn(); });
+    });
+  }
+
+  /* ------------------------------------------------- password recovery */
+  function showRecovery(errorText) {
+    setView(
+      '<h2 class="section-title" style="color:#fff; text-align:center;">Set a new password 🔑</h2>' +
+      '<div class="card card-cream" style="max-width:520px; margin:18px auto 0;">' +
+        '<p class="muted" style="margin-top:0;">Choose a new password (at least ' + Store.PASSWORD_MIN + ' characters).</p>' +
+        '<div class="field" style="margin-bottom:12px;"><span class="label">New password</span>' +
+          '<input class="input" id="rc-pass1" type="password" autocomplete="new-password" placeholder="••••••••"></div>' +
+        '<div class="field" style="margin-bottom:12px;"><span class="label">Type it again</span>' +
+          '<input class="input" id="rc-pass2" type="password" autocomplete="new-password" placeholder="••••••••"></div>' +
+        errorNote(errorText) +
+        '<button class="btn btn-primary btn-big" id="rc-submit" style="margin-top:8px;">Save new password</button>' +
+      '</div>'
+    );
+    document.getElementById('rc-submit').addEventListener('click', async function (ev) {
+      var p1 = document.getElementById('rc-pass1').value;
+      var p2 = document.getElementById('rc-pass2').value;
+      if (p1 !== p2) { toast('The two passwords don’t match.'); return; }
+      busy(ev.target, true);
+      var result = await Store.changePassword(p1);
+      if (!result.ok) { showRecovery(result.reason); return; }
+      recoveryMode = false;
+      history.replaceState(null, '', window.location.pathname + window.location.search);
+      await Store.signOut();
+      showSignIn(null, 'Password updated! Sign in with your new password.');
+    });
   }
 
   function backLink() {
     return '<p style="text-align:center; margin-top:16px;"><button class="btn btn-small" id="auth-back">← Back</button></p>';
   }
-  function wireBack() {
+  function wireBack(target) {
     var b = document.getElementById('auth-back');
-    if (b) b.addEventListener('click', showRoleSelect);
-  }
-
-  function modeTabs(mode, kind) {
-    return '<div class="tabs">' +
-      '<button class="tab' + (mode === 'signin' ? ' active' : '') + '" data-mode="signin">Sign in</button>' +
-      '<button class="tab' + (mode === 'signup' ? ' active' : '') + '" data-mode="signup">Sign up</button>' +
-      '</div>';
-  }
-  function wireModeTabs(mode, kind, rerender) {
-    viewEl.querySelectorAll('[data-mode]').forEach(function (btn) {
-      btn.addEventListener('click', function () { rerender(btn.getAttribute('data-mode')); });
-    });
+    if (b) b.addEventListener('click', target || showLanding);
   }
 
   /* --------------------------------------------------------- parent auth */
@@ -127,8 +265,8 @@
     var isSignup = mode === 'signup';
     setView(
       '<h2 class="section-title" style="color:#fff; text-align:center;">Grown-ups 🧑‍🤝‍🧑</h2>' +
-      modeTabs(mode, 'parent') +
-      '<div class="card card-cream" style="max-width:520px; margin:0 auto;">' +
+      '<p class="hero-sub">Create your grown-up account.</p>' +
+      '<div class="card card-cream" style="max-width:520px; margin:18px auto 0;">' +
         (isSignup
           ? '<div class="field" style="margin-bottom:12px;"><span class="label">I am a…</span>' +
               '<div class="tabs" style="margin:0; justify-content:flex-start;">' +
@@ -138,24 +276,28 @@
               '<p class="muted" style="margin:6px 0 0;" id="gp-note">A Parent starts a brand-new family and gets its linking code.</p>' +
             '</div>' +
             '<div class="field" id="gp-code-field" style="margin-bottom:12px; display:none;"><span class="label">Family linking code</span>' +
-              '<input class="input" id="gp-code" placeholder="e.g. K7PX2Q" autocomplete="off" style="text-transform:uppercase;"></div>'
+              '<input class="input" id="gp-code" placeholder="e.g. K7PX2QAB" autocomplete="off" maxlength="8" style="text-transform:uppercase;"></div>' +
+            '<div class="field" style="margin-bottom:12px;"><span class="label">Your name</span>' +
+              '<input class="input" id="pa-name" autocomplete="name" maxlength="60" placeholder="e.g. Cesar"></div>'
           : '') +
         '<div class="field" style="margin-bottom:12px;"><span class="label">Email</span>' +
           '<input class="input" id="pa-email" type="email" autocomplete="email" placeholder="you@example.com"></div>' +
-        '<div class="field" style="margin-bottom:12px;"><span class="label">Password</span>' +
-          '<input class="input" id="pa-password" type="password" autocomplete="' + (isSignup ? 'new-password' : 'current-password') + '" placeholder="••••••••"></div>' +
+        '<div class="field" style="margin-bottom:12px;"><span class="label">Password (at least ' + Store.PASSWORD_MIN + ' characters)</span>' +
+          '<input class="input" id="pa-password" type="password" autocomplete="new-password" placeholder="••••••••"></div>' +
+        '<div class="field" style="margin-bottom:12px;"><span class="label">Type password again</span>' +
+          '<input class="input" id="pa-password2" type="password" autocomplete="new-password" placeholder="••••••••"></div>' +
         (isSignup
           ? '<div class="field" style="margin-bottom:12px;"><span class="label">Phone (optional — notifications only)</span>' +
               '<input class="input" id="pa-phone" type="tel" autocomplete="tel" placeholder="Optional"></div>'
           : '') +
         errorNote(errorText) +
-        '<button class="btn btn-primary btn-big" id="pa-submit" style="margin-top:8px;">' +
-          (isSignup ? 'Create my account' : 'Sign in') + '</button>' +
+        '<button class="btn btn-primary btn-big" id="pa-submit" style="margin-top:8px;">Create my account</button>' +
+        '<p class="muted" style="text-align:center; margin:12px 0 0;">Already have an account? <button class="btn btn-small" id="pa-signin">Sign in</button></p>' +
       '</div>' +
       backLink()
     );
-    wireBack();
-    wireModeTabs(mode, 'parent', showParentAuth);
+    wireBack(showCreateAccount);
+    document.getElementById('pa-signin').addEventListener('click', function () { showSignIn(); });
 
     var joinAsCoparent = false;
     if (isSignup) {
@@ -178,20 +320,16 @@
     }
 
     document.getElementById('pa-submit').addEventListener('click', async function (ev) {
-      var email = val('pa-email'), password = val('pa-password');
+      var email = val('pa-email');
+      var password = document.getElementById('pa-password').value;
+      var password2 = document.getElementById('pa-password2').value;
       if (!email || !password) { toast('Add your email and password first.'); return; }
+      if (password !== password2) { toast('The two passwords don’t match.'); return; }
       busy(ev.target, true);
       try {
-        if (!isSignup) {
-          var signin = await Store.signIn(email, password);
-          if (!signin.ok) { showParentAuth('signin', signin.reason); return; }
-          var context = await Store.loadContext();
-          routeProfile(context && context.profile);
-          return;
-        }
         var result = joinAsCoparent
-          ? await Store.signUpCoparent({ email: email, password: password, phone: val('pa-phone'), code: val('gp-code') })
-          : await Store.signUpParent({ email: email, password: password, phone: val('pa-phone') });
+          ? await Store.signUpCoparent({ email: email, password: password, phone: val('pa-phone'), code: val('gp-code'), name: val('pa-name') })
+          : await Store.signUpParent({ email: email, password: password, phone: val('pa-phone'), name: val('pa-name') });
         if (!result.ok) { showParentAuth('signup', result.reason); return; }
         if (result.needsEmailConfirm) { showCheckEmail(); return; }
         if (joinAsCoparent) {
@@ -219,8 +357,8 @@
     var isSignup = mode === 'signup';
     setView(
       '<h2 class="section-title" style="color:#fff; text-align:center;">Kids 🪙</h2>' +
-      modeTabs(mode, 'child') +
-      '<div class="card card-cyan" style="max-width:520px; margin:0 auto;">' +
+      '<p class="hero-sub">Create your kid account.</p>' +
+      '<div class="card card-cyan" style="max-width:520px; margin:18px auto 0;">' +
         (isSignup
           ? '<div class="field" style="margin-bottom:12px;"><span class="label">My name</span>' +
               '<input class="input" id="ca-name" autocomplete="off" placeholder="e.g. Sophia"></div>' +
@@ -229,21 +367,23 @@
           : '') +
         '<div class="field" style="margin-bottom:12px;"><span class="label">Email</span>' +
           '<input class="input" id="ca-email" type="email" autocomplete="email" placeholder="kid@example.com"></div>' +
-        '<div class="field" style="margin-bottom:12px;"><span class="label">Password</span>' +
-          '<input class="input" id="ca-password" type="password" autocomplete="' + (isSignup ? 'new-password' : 'current-password') + '" placeholder="••••••••"></div>' +
+        '<div class="field" style="margin-bottom:12px;"><span class="label">Password (at least ' + Store.PASSWORD_MIN + ' characters)</span>' +
+          '<input class="input" id="ca-password" type="password" autocomplete="new-password" placeholder="••••••••"></div>' +
+        '<div class="field" style="margin-bottom:12px;"><span class="label">Type password again</span>' +
+          '<input class="input" id="ca-password2" type="password" autocomplete="new-password" placeholder="••••••••"></div>' +
         (isSignup
           ? '<div class="field" style="margin-bottom:12px;"><span class="label">Parent linking code</span>' +
-              '<input class="input" id="ca-code" placeholder="Ask a grown-up!" autocomplete="off" style="text-transform:uppercase;"></div>' +
+              '<input class="input" id="ca-code" placeholder="Ask a grown-up!" autocomplete="off" maxlength="8" style="text-transform:uppercase;"></div>' +
             '<p class="muted" style="margin:0 0 4px;">A grown-up has to say yes before your Bucks open up. That keeps everything fair!</p>'
           : '') +
         errorNote(errorText) +
-        '<button class="btn btn-primary btn-big" id="ca-submit" style="margin-top:8px;">' +
-          (isSignup ? 'Join Dada Bucks!' : 'Sign in') + '</button>' +
+        '<button class="btn btn-primary btn-big" id="ca-submit" style="margin-top:8px;">Join Dada Bucks!</button>' +
+        '<p class="muted" style="text-align:center; margin:12px 0 0;">Already have an account? <button class="btn btn-small" id="ca-signin">Sign in</button></p>' +
       '</div>' +
       backLink()
     );
-    wireBack();
-    wireModeTabs(mode, 'child', showChildAuth);
+    wireBack(showCreateAccount);
+    document.getElementById('ca-signin').addEventListener('click', function () { showSignIn(); });
 
     var chosenAvatar = '👸';
     var grid = document.getElementById('avatar-grid');
@@ -258,17 +398,13 @@
     }
 
     document.getElementById('ca-submit').addEventListener('click', async function (ev) {
-      var email = val('ca-email'), password = val('ca-password');
+      var email = val('ca-email');
+      var password = document.getElementById('ca-password').value;
+      var password2 = document.getElementById('ca-password2').value;
       if (!email || !password) { toast('Add your email and password first.'); return; }
+      if (password !== password2) { toast('The two passwords don’t match — try again!'); return; }
       busy(ev.target, true);
       try {
-        if (!isSignup) {
-          var signin = await Store.signIn(email, password);
-          if (!signin.ok) { showChildAuth('signin', signin.reason); return; }
-          var context = await Store.loadContext();
-          routeProfile(context && context.profile);
-          return;
-        }
         if (!val('ca-name')) { toast('Tell us your name first!'); busy(ev.target, false); return; }
         if (!val('ca-code')) { toast('You need the parent linking code!'); busy(ev.target, false); return; }
         var result = await Store.signUpChild({
@@ -290,7 +426,7 @@
       '<h2 class="section-title animate-pop" style="color:#fff; text-align:center;">Your family is ready! 🎉</h2>' +
       '<div class="card card-yellow" style="max-width:520px; margin:18px auto 0; text-align:center;">' +
         '<div class="label">Your family linking code</div>' +
-        '<div class="big-number" style="font-size:clamp(44px, 12vw, 64px); letter-spacing:0.12em; margin:10px 0;">' + esc(code || '••••••') + '</div>' +
+        '<div class="big-number" style="font-size:clamp(44px, 12vw, 64px); letter-spacing:0.12em; margin:10px 0;">' + esc(code || '••••••••') + '</div>' +
         '<p style="font-weight:700; margin:0;">Share this code with your child — they’ll type it in when they sign up, and with any co-parent who joins your family.</p>' +
       '</div>' +
       '<p style="text-align:center; margin-top:20px;">' +
@@ -314,7 +450,7 @@
     );
     document.getElementById('waiting-signout').addEventListener('click', async function () {
       await Store.signOut();
-      showRoleSelect();
+      showLanding();
     });
   }
 
@@ -344,12 +480,12 @@
             '<button type="button" class="tab" data-fs-role="coparent">Co-Parent</button>' +
             '<button type="button" class="tab" data-fs-role="child">Child</button>' +
           '</div></div>' +
-        '<div class="field" id="fs-name-field" style="margin-bottom:12px; display:none;"><span class="label">My name</span>' +
-          '<input class="input" id="fs-name" autocomplete="off" placeholder="e.g. Sophia"></div>' +
+        '<div class="field" id="fs-name-field" style="margin-bottom:12px;"><span class="label">My name</span>' +
+          '<input class="input" id="fs-name" autocomplete="name" maxlength="60" placeholder="Your name"></div>' +
         '<div class="field" id="fs-avatar-field" style="margin-bottom:12px; display:none;"><span class="label">Pick my picture</span>' +
           avatarPickerHtml('👸') + '</div>' +
         '<div class="field" id="fs-code-field" style="margin-bottom:12px; display:none;"><span class="label">Family linking code</span>' +
-          '<input class="input" id="fs-code" autocomplete="off" style="text-transform:uppercase;" placeholder="e.g. K7PX2Q"></div>' +
+          '<input class="input" id="fs-code" autocomplete="off" style="text-transform:uppercase;" placeholder="e.g. K7PX2QAB" maxlength="8"></div>' +
         errorNote(errorText) +
         '<button class="btn btn-primary btn-big" id="fs-submit" style="margin-top:8px;">Finish setup</button>' +
       '</div>' +
@@ -363,7 +499,7 @@
     var codeField = document.getElementById('fs-code-field');
 
     function syncFields() {
-      nameField.style.display = role === 'child' ? '' : 'none';
+      nameField.style.display = '';
       avatarField.style.display = role === 'child' ? '' : 'none';
       codeField.style.display = role === 'parent' ? 'none' : '';
     }
@@ -390,7 +526,7 @@
 
     document.getElementById('fs-signout').addEventListener('click', async function () {
       await Store.signOut();
-      showRoleSelect();
+      showLanding();
     });
 
     document.getElementById('fs-submit').addEventListener('click', async function (ev) {
@@ -398,14 +534,14 @@
       try {
         var result;
         if (role === 'parent') {
-          result = await Store.finishSetupParent();
+          result = await Store.finishSetupParent(val('fs-name'));
           if (!result.ok) { showFinishSetup(result.reason); return; }
           showLinkingCode(result.code);
           return;
         }
         if (!val('fs-code')) { toast('You need the family linking code!'); busy(ev.target, false); return; }
         if (role === 'coparent') {
-          result = await Store.finishSetupCoparent(val('fs-code'));
+          result = await Store.finishSetupCoparent(val('fs-code'), val('fs-name'));
           if (!result.ok) { showFinishSetup(result.reason); return; }
           window.location.replace('parent.html');
           return;
