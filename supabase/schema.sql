@@ -44,15 +44,23 @@ create table if not exists public.profiles (
 );
 
 -- The shared Vault for a family (starts full at 1000 pretend Bucks).
+-- vault_cap is the family's total supply of Bucks; a parent can raise or
+-- lower it in Settings (never below the Bucks already in circulation).
 create table if not exists public.family_state (
   family_id uuid primary key references public.families on delete cascade,
-  vault     int not null default 1000 check (vault >= 0)
+  vault     int not null default 1000 check (vault >= 0),
+  vault_cap int not null default 1000 check (vault_cap > 0)
 );
 
--- One row per child: their current stash of Bucks.
+-- One row per child: their spendable stash, plus their Savings.
+-- Savings grows by "interest": every full 100 DB saved earns 1 DB per
+-- day, paid from the vault (see Store.applyInterest in js/store.js).
+-- interest_through is the last date interest was credited through.
 create table if not exists public.child_state (
-  child_id uuid primary key references public.profiles on delete cascade,
-  balance  int not null default 0 check (balance >= 0)
+  child_id         uuid primary key references public.profiles on delete cascade,
+  balance          int not null default 0 check (balance >= 0),
+  savings          int not null default 0 check (savings >= 0),
+  interest_through date
 );
 
 create table if not exists public.tasks (
