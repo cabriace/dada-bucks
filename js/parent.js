@@ -30,6 +30,7 @@
   var PENDING = [];      // family-wide pending spend requests
   var LINKS = [];        // family-wide pending child link requests
   var refreshing = false;
+  var myAvatar = null;   // avatar chosen in the Settings profile editor
 
   var tabsEl = document.getElementById('tabs');
   var viewEl = document.getElementById('view');
@@ -100,18 +101,23 @@
 
   /* ------------------------------------------------------------ tab shell */
   function renderSwitcher() {
-    if (!CTX || CTX.children.length <= 1) { switcherEl.innerHTML = ''; return; }
+    // A "Managing" dropdown, always visible once a child is linked, so
+    // it's obvious where to switch when more children join the family.
+    // Every child in the family shares the one linking code.
+    if (!CTX || !CTX.children.length) { switcherEl.innerHTML = ''; return; }
     switcherEl.innerHTML =
-      '<div class="tabs" style="margin-bottom:0;">' +
-      CTX.children.map(function (c) {
-        return '<button class="tab' + (c.id === currentChildId() ? ' active' : '') + '" data-child="' + c.id + '">' +
-          esc(c.avatar || '😀') + ' ' + esc(c.display_name || 'Kid') + '</button>';
-      }).join('') + '</div>';
-    switcherEl.querySelectorAll('[data-child]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        Store.setCurrentChild(btn.getAttribute('data-child'));
-        refresh();
-      });
+      '<div class="card" style="padding:12px 16px; margin-bottom:16px; display:flex; align-items:center; gap:12px;">' +
+        '<span class="label" style="white-space:nowrap;">🧒 Managing</span>' +
+        '<select class="input" id="child-select" style="flex:1;" aria-label="Choose which child you are managing">' +
+          CTX.children.map(function (c) {
+            return '<option value="' + c.id + '"' + (c.id === currentChildId() ? ' selected' : '') + '>' +
+              esc((c.avatar || '😀') + ' ' + (c.display_name || 'Kid')) + '</option>';
+          }).join('') +
+        '</select>' +
+      '</div>';
+    document.getElementById('child-select').addEventListener('change', function (ev) {
+      Store.setCurrentChild(ev.target.value);
+      refresh();
     });
   }
 
@@ -186,13 +192,15 @@
         '<div class="card card-cream">' +
           '<div class="label">🏦 The Vault</div>' +
           '<div class="big-number" style="font-size:56px;">' + S.vault + ' <span style="font-size:22px;">DB</span></div>' +
-          '<div class="progress" style="margin-top:10px;"><div class="progress-fill" style="width:' + (S.vault / Store.VAULT_CAP * 100) + '%;"></div></div>' +
-          '<p class="muted" style="margin:8px 0 0;">Max ' + Store.VAULT_CAP + ' Dada Bucks</p>' +
+          '<div class="progress" style="margin-top:10px;"><div class="progress-fill" style="width:' + (S.vault / S.vaultCap * 100) + '%;"></div></div>' +
+          '<p class="muted" style="margin:8px 0 0;">Max ' + S.vaultCap + ' Dada Bucks (change it in Settings)</p>' +
         '</div>' +
         '<div class="card card-cyan">' +
           '<div class="label">' + esc(S.child.avatar) + ' ' + esc(S.child.name) + '’s Bucks</div>' +
           '<div class="big-number" style="font-size:56px;">' + S.childBalance + ' <span style="font-size:22px;">DB</span></div>' +
           '<p class="muted" style="margin:8px 0 0;">Earned today: <strong style="color:#1A1A2E;">' + S.day.earnedToday + ' DB</strong></p>' +
+          '<p class="muted" style="margin:4px 0 0;">🐷 Savings: <strong style="color:#1A1A2E;">' + S.savings + ' DB</strong>' +
+            (S.savingsRate > 0 ? ' — growing +' + S.savingsRate + ' DB/day' : '') + '</p>' +
         '</div>' +
       '</div>' +
       '<div class="stack" style="margin-top:16px;">' +
@@ -371,13 +379,44 @@
         '<div class="stack" style="gap:10px;">' + linkRows + '</div>' +
       '</div>';
 
+    var chosenAvatar = myAvatar || CTX.profile.avatar || '🦸';
+    var profileCard =
+      '<div class="card card-cyan">' +
+        '<div class="card-title">My profile</div>' +
+        '<label class="field" style="margin-top:12px;"><span class="label">My name</span>' +
+          '<input class="input" id="pf-name" value="' + esc(CTX.profile.display_name || '') + '" maxlength="60"></label>' +
+        '<label class="field" style="margin-top:10px;"><span class="label">My phone (for notifications, optional)</span>' +
+          '<input class="input" id="pf-phone" type="tel" value="' + esc(CTX.profile.phone || '') + '" maxlength="30" placeholder="e.g. 303-555-0123"></label>' +
+        '<div class="label" style="margin-top:12px;">My picture</div>' +
+        '<div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:8px;">' +
+          Store.AVATARS.map(function (a) {
+            return '<button class="btn btn-small' + (a === chosenAvatar ? ' btn-primary' : '') + '" data-pf-avatar="' + a +
+              '" style="font-size:24px; padding:8px 12px;">' + a + '</button>';
+          }).join('') + '</div>' +
+        '<button class="btn btn-primary" id="pf-save" style="margin-top:14px;">Save my profile</button>' +
+      '</div>';
+
     if (!S) {
       viewEl.innerHTML =
         '<h2 class="section-title" style="color:#fff; margin-bottom:16px;">Settings ⚙️</h2>' +
-        '<div class="stack">' + familyCard + linksCard + '</div>';
+        '<div class="stack">' + familyCard + profileCard + linksCard + '</div>';
       wireLinkButtons();
+      wireProfileCard();
       return;
     }
+
+    var vaultCard =
+      '<div class="card card-cream">' +
+        '<div class="card-title">The Vault — max Bucks</div>' +
+        '<p class="muted">Your family has <strong style="color:#1A1A2E;">' + S.vaultCap + ' Dada Bucks</strong> in total — ' +
+          S.vault + ' sitting in the vault, the rest out with your kids (spend Bucks + savings). ' +
+          'Raise the max and the new Bucks appear in the vault. Lower it (down to what’s already out there) and the extra comes out of the vault.</p>' +
+        '<div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end;">' +
+          '<label class="field"><span class="label">Max Dada Bucks</span>' +
+          '<input class="input num" type="number" min="1" id="vc-cap" value="' + S.vaultCap + '" style="width:130px;"></label>' +
+          '<button class="btn btn-primary" id="vc-save">Save max</button>' +
+        '</div>' +
+      '</div>';
 
     var taskRows = S.tasks.map(function (t) {
       return '<div class="chip" style="flex-wrap:wrap;">' +
@@ -409,7 +448,9 @@
       '<div class="stack">' +
 
       familyCard +
+      profileCard +
       linksCard +
+      vaultCard +
 
       '<div class="card">' +
         '<div class="card-title">Strikes — ' + esc(S.child.name) + '</div>' +
@@ -453,13 +494,21 @@
 
       '<div class="card card-pink">' +
         '<div class="card-title">Start over</div>' +
-        '<p class="muted">Put the vault back to full (1000 DB), every child’s stash to 0, and clear requests, progress and history. Tasks, treats and accounts stay.</p>' +
+        '<p class="muted">Put the vault back to full (your max, currently ' + S.vaultCap + ' DB), every child’s stash and savings to 0, and clear requests, progress and history. Tasks, treats and accounts stay.</p>' +
         '<button class="btn btn-danger" id="btn-reset-all">Reset Bucks &amp; history</button>' +
       '</div>' +
 
       '</div>';
 
     wireLinkButtons();
+    wireProfileCard();
+
+    document.getElementById('vc-save').addEventListener('click', async function () {
+      var r = await Store.setVaultCap(document.getElementById('vc-cap').value);
+      if (!r.ok) { toast(r.reason); return; }
+      toast('Vault max is now ' + r.cap + ' DB — the vault holds ' + r.vault + '. 🏦');
+      refresh();
+    });
 
     document.getElementById('btn-strike-reset-2').addEventListener('click', async function () {
       await Store.resetStrikes(currentChildId());
@@ -531,11 +580,30 @@
     });
 
     document.getElementById('btn-reset-all').addEventListener('click', async function () {
-      if (confirm('Reset the Bucks? The vault goes back to 1000 DB, every child’s stash to 0, and history is cleared.')) {
+      if (confirm('Reset the Bucks? The vault goes back to full, every child’s stash and savings go to 0, and history is cleared.')) {
         await Store.resetEconomy();
         toast('Fresh start! Vault is full again.');
         refresh();
       }
+    });
+  }
+
+  function wireProfileCard() {
+    viewEl.querySelectorAll('[data-pf-avatar]').forEach(function (btn) {
+      btn.addEventListener('click', function () { myAvatar = btn.getAttribute('data-pf-avatar'); render(); });
+    });
+    var save = document.getElementById('pf-save');
+    if (save) save.addEventListener('click', async function () {
+      var r = await Store.updateMyProfile({
+        displayName: document.getElementById('pf-name').value,
+        phone: document.getElementById('pf-phone').value,
+        avatar: myAvatar || CTX.profile.avatar || '🦸'
+      });
+      if (!r.ok) { toast(r.reason); return; }
+      myAvatar = null;
+      document.getElementById('whoami').textContent = 'Hi, ' + (CTX.profile.display_name || 'Grown-up');
+      toast('Profile saved! ✨');
+      refresh();
     });
   }
 
