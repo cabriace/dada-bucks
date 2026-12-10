@@ -315,6 +315,144 @@ input, select { font-family: inherit; }
   box-shadow: 0 3px 0 #1A1A2E;
 }
 
+/* ------------------------------------------------------- settings hub */
+/* Native-app structure (profile header, grouped icon rows with chevrons,
+   tap-through sub-pages) in the V3 look: chunky navy borders, hard
+   shadows, pastel icon tiles, emoji icons. */
+.hub-group-title {
+  color: #fff;
+  font-size: 15px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  margin: 22px 4px 10px;
+  text-shadow: 2px 2px 0 rgba(0, 0, 0, 0.15);
+}
+.hub-list {
+  background: #fff;
+  border: 3px solid #1A1A2E;
+  border-radius: 24px;
+  box-shadow: 0 8px 0 #1A1A2E;
+  overflow: hidden;
+}
+.hub-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 68px;
+  padding: 14px 18px;
+  background: #fff;
+  border: none;
+  border-bottom: 3px solid #1A1A2E;
+  color: #1A1A2E;
+  font-size: 17px;
+  font-weight: 800;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 0.12s ease;
+}
+.hub-row:last-child { border-bottom: none; }
+.hub-row:hover { background: #FFF6D6; }
+.hub-row:active { background: #FFD200; }
+.hub-row:disabled { opacity: 0.5; cursor: not-allowed; }
+.hub-row:disabled:hover, .hub-row:disabled:active { background: #fff; }
+.hub-row-danger { background: #FFB8D0; }
+.hub-row-danger:hover { background: #FFB8D0; filter: brightness(1.04); }
+.hub-row-icon {
+  flex-shrink: 0;
+  width: 46px; height: 46px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 24px;
+  background: #FFF6D6;
+  border: 3px solid #1A1A2E;
+  border-radius: 14px;
+  box-shadow: 0 3px 0 #1A1A2E;
+}
+.hub-icon-cyan { background: #A6EFFF; }
+.hub-icon-mint { background: #B8FFC9; }
+.hub-icon-pink { background: #FFB8D0; }
+.hub-icon-yellow { background: #FFD200; }
+.hub-row-main { flex: 1; min-width: 0; }
+.hub-row-label { display: block; line-height: 1.2; }
+.hub-row-sub {
+  display: block;
+  font-size: 13px;
+  font-weight: 700;
+  color: #6B6B8C;
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+.hub-chevron {
+  flex-shrink: 0;
+  font-size: 28px;
+  font-weight: 900;
+  line-height: 1;
+  color: #6B6B8C;
+}
+.hub-badge {
+  flex-shrink: 0;
+  min-width: 28px; height: 28px;
+  padding: 0 8px;
+  background: #FF6A3D;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 900;
+  border: 2px solid #1A1A2E;
+  border-radius: 999px;
+  display: flex; align-items: center; justify-content: center;
+}
+.hub-profile {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  text-align: left;
+  color: #1A1A2E;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.hub-profile:hover { transform: translateY(-2px); box-shadow: 0 10px 0 #1A1A2E; }
+.hub-profile:active { transform: translateY(3px); box-shadow: 0 4px 0 #1A1A2E; }
+.hub-avatar {
+  flex-shrink: 0;
+  width: 72px; height: 72px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 42px;
+  background: #fff;
+  border: 3px solid #1A1A2E;
+  border-radius: 50%;
+  box-shadow: 0 4px 0 #1A1A2E;
+}
+.hub-profile-name { font-size: 24px; font-weight: 900; line-height: 1.15; overflow-wrap: anywhere; }
+.hub-profile-sub { font-size: 14px; font-weight: 700; color: #6B6B8C; margin-top: 3px; overflow-wrap: anywhere; }
+.hub-subhead {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+.hub-back {
+  flex-shrink: 0;
+  padding: 10px 16px;
+  font-size: 15px;
+  font-weight: 900;
+  color: #1A1A2E;
+  background: #fff;
+  border: 3px solid #1A1A2E;
+  border-radius: 14px;
+  box-shadow: 0 4px 0 #1A1A2E;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.hub-back:hover { transform: translateY(-2px); box-shadow: 0 6px 0 #1A1A2E; }
+.hub-back:active { transform: translateY(3px); box-shadow: 0 1px 0 #1A1A2E; }
+
 /* ---------------------------------------------------------------- inputs */
 .input {
   width: 100%;
