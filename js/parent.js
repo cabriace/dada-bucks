@@ -394,6 +394,13 @@
               '" style="font-size:24px; padding:8px 12px;">' + a + '</button>';
           }).join('') + '</div>' +
         '<button class="btn btn-primary" id="pf-save" style="margin-top:14px;">Save my profile</button>' +
+        '<div class="label" style="margin-top:18px;">Change my password</div>' +
+        '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:8px;">' +
+          '<input class="input" id="pf-pass1" type="password" placeholder="New password (6+ characters)" autocomplete="new-password" style="flex:1; min-width:170px;">' +
+          '<input class="input" id="pf-pass2" type="password" placeholder="Type it again" autocomplete="new-password" style="flex:1; min-width:170px;">' +
+        '</div>' +
+        '<button class="btn" id="pf-pass-save" style="margin-top:10px;">Change password</button>' +
+        '<p class="muted" style="margin:8px 0 0;">Takes effect right away — use the new password next time you sign in, on every device.</p>' +
       '</div>';
 
     if (!S) {
@@ -604,6 +611,16 @@
       document.getElementById('whoami').textContent = 'Hi, ' + (CTX.profile.display_name || 'Grown-up');
       toast('Profile saved! ✨');
       refresh();
+    });
+    var passSave = document.getElementById('pf-pass-save');
+    if (passSave) passSave.addEventListener('click', async function () {
+      var p1 = document.getElementById('pf-pass1').value;
+      var p2 = document.getElementById('pf-pass2').value;
+      if (p1 !== p2) { toast('The two passwords don’t match.'); return; }
+      var r = await Store.changePassword(p1);
+      if (!r.ok) { toast(r.reason); return; }
+      toast('Password changed! Use it next time you sign in. 🔑');
+      render();
     });
   }
 
