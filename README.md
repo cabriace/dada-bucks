@@ -162,8 +162,14 @@ parent/coparent/child, display name, avatar, phone, link_status) ·
 
 ## What remains
 
-- **GitHub Pages hosting** (see above) — after that, the app is reachable
-  from any device with just the link + sign-in.
+- **Cesar's future ideas (noted Dec 9, 2026 — NOT built yet, he likes
+  the current behavior for now):**
+  - **9 PM payout model:** instead of Bucks landing instantly, the day's
+    earnings would pay out at 9:00 PM that same day — and 3 strikes
+    before 9 PM means no Bucks for that day at all.
+  - **Strike fines:** a strike could carry a small fine/fee the child
+    pays, as an additional consequence alongside the strike-3 forfeit.
 - Optional future polish: a PIN gate on the parent page, push
-  notifications to the optional phone number, multiple children
-  refinements.
+  notifications to the optional phone number, email change (needs a
+  confirmation-email flow; password change is built — profile editors
+  on both pages).
