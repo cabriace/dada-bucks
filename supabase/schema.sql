@@ -17,10 +17,13 @@
 --
 -- Design notes:
 --   * All currency is 100% pretend. No real money lives here, ever.
---   * A "family" is created by a Parent at sign-up and gets a short linking
---     code. Co-parents and children join by entering that code.
---   * Children who join start with profiles.link_status = 'pending' and
---     cannot use the app until a parent confirms them.
+--   * A "family" is created by a Parent at sign-up (that parent is the
+--     family ADMIN) and gets a linking code. Co-parents and children
+--     join by entering that code.
+--   * Children AND co-parents who join start link_status = 'pending'
+--     and cannot use the app until confirmed: children by any grown-up,
+--     co-parents by the admin only (enforced by the migration's RPCs;
+--     this base schema alone is the permissive Dec 9 model).
 --   * There is deliberately NO trigger on auth.users: the client inserts
 --     the profile row itself right after sign-up (see js/store.js), which
 --     the "profiles_insert_own" policy below allows.
