@@ -11,12 +11,15 @@
  *
  * Every account operation goes through js/store.js (Store.signUpParent,
  * Store.signUpChild, Store.signIn, …); this file only renders forms and
- * routes. NO identity verification anywhere, per the product spec — an
- * email + password is the whole account.
+ * routes.
  *
- * Parent sign-up creates a family and shows its linking code BIG.
- * Co-parents join a family with that code at sign-up. Children sign up
- * with the code and start 'pending' until a grown-up confirms them.
+ * Parent sign-up creates a family (that parent is the family ADMIN) and
+ * shows its linking code BIG. Co-parents and children join with that
+ * code and start 'pending' — children need a grown-up's yes, co-parents
+ * need the admin's yes. If Supabase email confirmation is ON, sign-up
+ * pauses for the emailed 6-digit code and then finishes onboarding from
+ * the intent saved in sessionStorage (never the password); password
+ * reset accepts an emailed code too, and the reset link still works.
  */
 (function () {
   'use strict';
@@ -65,12 +68,77 @@
   /* -------------------------------------------------------------- routing */
   function routeProfile(profile) {
     if (!profile) { showFinishSetup(); return; }
+    if (profile.link_status === 'pending') { showWaiting(profile); return; }
     if (profile.role === 'child') {
-      if (profile.link_status === 'pending') { showWaiting(profile); return; }
       window.location.replace('kid.html');
       return;
     }
     window.location.replace('parent.html');
+  }
+
+  /* ------------------------------------------- sign-up intent (no password) */
+  var INTENT_KEY = 'dada-signup-intent';
+  function saveIntent(intent) {
+    try { sessionStorage.setItem(INTENT_KEY, JSON.stringify(intent)); } catch (e) {}
+  }
+  function loadIntent() {
+    try {
+      var raw = sessionStorage.getItem(INTENT_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
+  }
+  function clearIntent() {
+    try { sessionStorage.removeItem(INTENT_KEY); } catch (e) {}
+  }
+
+  // After the email code verifies (or a confirmation link lands with a
+  // session), finish the create/join captured at sign-up and route.
+  async function finishIntent(intent) {
+    var result = await Store.completeSignupIntent(intent);
+    if (!result.ok) {
+      clearIntent();
+      var context = await Store.loadContext().catch(function () { return null; });
+      if (context && context.profile) { routeProfile(context.profile); return; }
+      showFinishSetup(result.reason);
+      return;
+    }
+    clearIntent();
+    if (result.alreadySetUp) { routeProfile(result.profile); return; }
+    if (intent && intent.kind === 'parent' && result.code) {
+      showLinkingCode(result.code);
+      return;
+    }
+    var ctx2 = await Store.loadContext().catch(function () { return null; });
+    if (ctx2 && ctx2.profile) { routeProfile(ctx2.profile); return; }
+    showWaiting({
+      role: (intent && intent.kind) || 'child',
+      display_name: intent && intent.name,
+      avatar: intent && intent.avatar
+    });
+  }
+
+  // Resend button with a 60-second cooldown (Supabase rate-limits anyway).
+  function wireResend(btnId, sendFn) {
+    var btn = document.getElementById(btnId);
+    if (!btn) return;
+    var label = btn.textContent;
+    btn.addEventListener('click', async function () {
+      btn.disabled = true;
+      var result = await sendFn();
+      toast(result.ok ? 'Fresh code sent — check your email. 📧' : result.reason);
+      var left = 60;
+      btn.textContent = 'Resend code (' + left + 's)';
+      var timer = setInterval(function () {
+        left -= 1;
+        if (left <= 0) {
+          clearInterval(timer);
+          btn.disabled = false;
+          btn.textContent = label;
+        } else {
+          btn.textContent = 'Resend code (' + left + 's)';
+        }
+      }, 1000);
+    });
   }
 
   var recoveryMode = /[#&]type=recovery/.test(window.location.hash || '');
@@ -84,6 +152,14 @@
       history.replaceState(null, '', window.location.pathname + window.location.search);
     }
     var context = await Store.loadContext();
+    if (context && !context.profile) {
+      var intent = loadIntent();
+      if (intent && intent.email &&
+          String(session.user.email || '').toLowerCase() === intent.email) {
+        await finishIntent(intent);
+        return;
+      }
+    }
     routeProfile(context && context.profile);
   }
 
@@ -122,7 +198,7 @@
       '<div class="card" style="margin-top:16px; text-align:left;">' +
         '<div class="card-title">How it works for parents</div>' +
         '<p class="muted" style="margin-top:8px;"><strong>1.</strong> Create your account — you get a family linking code.<br>' +
-        '<strong>2.</strong> Your child signs up with that code, and you confirm them.<br>' +
+        '<strong>2.</strong> Your child (or a co-parent) signs up with that code, and you confirm them — nobody joins on the code alone.<br>' +
         '<strong>3.</strong> Award Bucks for jobs, approve treat requests, and watch savings grow. Strikes keep the day honest: strike 3 forfeits today’s earnings.</p>' +
       '</div>'
     );
@@ -185,7 +261,19 @@
       busy(ev.target, true);
       try {
         var signin = await Store.signIn(email, password);
-        if (!signin.ok) { showSignIn(signin.reason); return; }
+        if (!signin.ok) {
+          if (/not confirmed|confirm your email/i.test(signin.reason || '')) {
+            var intent = loadIntent();
+            if (!intent || intent.email !== email.trim().toLowerCase()) {
+              intent = { kind: 'unknown', email: email.trim().toLowerCase() };
+              saveIntent(intent);
+            }
+            showEmailCode(intent, 'That email still needs confirming — type the code we sent you, or resend a fresh one.');
+            return;
+          }
+          showSignIn(signin.reason);
+          return;
+        }
         var context = await Store.loadContext();
         routeProfile(context && context.profile);
       } catch (e) {
@@ -198,10 +286,10 @@
     setView(
       '<h2 class="section-title" style="color:#fff; text-align:center;">Forgot password? 🔑</h2>' +
       '<div class="card card-cream" style="max-width:520px; margin:18px auto 0;">' +
-        '<p class="muted" style="margin-top:0;">Type the email on the account and we’ll send a link to set a new password.</p>' +
+        '<p class="muted" style="margin-top:0;">Type the email on the account and we’ll email you a 6-digit code to set a new password.</p>' +
         '<div class="field" style="margin-bottom:12px;"><span class="label">Email</span>' +
           '<input class="input" id="fp-email" type="email" autocomplete="email" placeholder="you@example.com" value="' + esc(prefillEmail || '') + '"></div>' +
-        '<button class="btn btn-primary btn-big" id="fp-submit">Send reset link</button>' +
+        '<button class="btn btn-primary btn-big" id="fp-submit">Email me a code</button>' +
       '</div>' +
       backLink()
     );
@@ -212,15 +300,48 @@
       busy(ev.target, true);
       var result = await Store.requestPasswordReset(email);
       if (!result.ok) { busy(ev.target, false); toast(result.reason); return; }
-      setView(
-        '<div class="card card-mint animate-pop" style="max-width:520px; margin:26px auto 0; text-align:center;">' +
-          '<div style="font-size:52px;">📧</div>' +
-          '<div class="card-title">Check your email</div>' +
-          '<p class="muted" style="margin-top:8px;">If an account uses that email, a password-reset link is on its way. ' +
-          'Tap it and you’ll land back here to choose a new password.</p>' +
-        '</div>' + backLink()
-      );
-      wireBack(function () { showSignIn(); });
+      showResetCode(email.trim().toLowerCase());
+    });
+  }
+
+  // Password reset by emailed code (the reset LINK still works too —
+  // it lands on showRecovery). Generic copy: no account probing.
+  function showResetCode(email, errorText) {
+    setView(
+      '<h2 class="section-title" style="color:#fff; text-align:center;">Check your email 📧</h2>' +
+      '<div class="card card-cream" style="max-width:520px; margin:18px auto 0;">' +
+        '<p class="muted" style="margin-top:0;">If an account uses <strong>' + esc(email) + '</strong>, ' +
+        'a 6-digit code is on its way. Type it here with your new password. ' +
+        '(Got a reset link instead? Tapping it works too.)</p>' +
+        '<div class="field" style="margin-bottom:12px;"><span class="label">6-digit code</span>' +
+          '<input class="input" id="rc-code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="123456" style="letter-spacing:0.3em; text-align:center; font-size:22px;"></div>' +
+        '<div class="field" style="margin-bottom:12px;"><span class="label">New password (at least ' + Store.PASSWORD_MIN + ' characters)</span>' +
+          '<input class="input" id="rc-new1" type="password" autocomplete="new-password" placeholder="••••••••"></div>' +
+        '<div class="field" style="margin-bottom:12px;"><span class="label">Type it again</span>' +
+          '<input class="input" id="rc-new2" type="password" autocomplete="new-password" placeholder="••••••••"></div>' +
+        errorNote(errorText) +
+        '<button class="btn btn-primary btn-big" id="rc-code-submit" style="margin-top:8px;">Set new password</button>' +
+        '<p style="text-align:center; margin:14px 0 0;"><button class="btn btn-small" id="rc-resend">Resend code</button></p>' +
+      '</div>' +
+      backLink()
+    );
+    wireBack(function () { showSignIn(); });
+    wireResend('rc-resend', function () { return Store.requestPasswordReset(email); });
+    document.getElementById('rc-code-submit').addEventListener('click', async function (ev) {
+      var code = val('rc-code');
+      var p1 = document.getElementById('rc-new1').value;
+      var p2 = document.getElementById('rc-new2').value;
+      if (!code) { toast('Type the code from the email first.'); return; }
+      if (p1 !== p2) { toast('The two passwords don’t match.'); return; }
+      busy(ev.target, true);
+      var result = await Store.resetPasswordWithCode(email, code, p1);
+      if (!result.ok) {
+        if (result.verified) { showRecovery(result.reason); return; }
+        showResetCode(email, result.reason);
+        return;
+      }
+      await Store.signOut();
+      showSignIn(null, 'Password updated! Sign in with your new password.');
     });
   }
 
@@ -315,7 +436,7 @@
         joinAsCoparent = true;
         cBtn.classList.add('active'); pBtn.classList.remove('active');
         codeField.style.display = '';
-        note.textContent = 'A Co-Parent joins the family a Parent already started — you’ll need its linking code.';
+        note.textContent = 'A Co-Parent joins the family a Parent already started — you’ll need its linking code, and the family admin has to say yes before you can see anything.';
       });
     }
 
@@ -331,10 +452,19 @@
           ? await Store.signUpCoparent({ email: email, password: password, phone: val('pa-phone'), code: val('gp-code'), name: val('pa-name') })
           : await Store.signUpParent({ email: email, password: password, phone: val('pa-phone'), name: val('pa-name') });
         if (!result.ok) { showParentAuth('signup', result.reason); return; }
-        if (result.needsEmailConfirm) { showCheckEmail(); return; }
+        if (result.needsEmailConfirm) {
+          var intent = {
+            kind: joinAsCoparent ? 'coparent' : 'parent',
+            email: email.trim().toLowerCase(),
+            name: val('pa-name'), phone: val('pa-phone'),
+            code: joinAsCoparent ? val('gp-code') : null
+          };
+          saveIntent(intent);
+          showEmailCode(intent);
+          return;
+        }
         if (joinAsCoparent) {
-          toast('Welcome to the family! 🎉');
-          window.location.replace('parent.html');
+          showWaiting({ role: 'coparent', display_name: val('pa-name') });
         } else {
           showLinkingCode(result.code);
         }
@@ -412,8 +542,16 @@
           email: email, password: password, code: val('ca-code')
         });
         if (!result.ok) { showChildAuth('signup', result.reason); return; }
-        if (result.needsEmailConfirm) { showCheckEmail(); return; }
-        showWaiting({ display_name: val('ca-name'), avatar: chosenAvatar });
+        if (result.needsEmailConfirm) {
+          var intent = {
+            kind: 'child', email: email.trim().toLowerCase(),
+            name: val('ca-name'), avatar: chosenAvatar, code: val('ca-code')
+          };
+          saveIntent(intent);
+          showEmailCode(intent);
+          return;
+        }
+        showWaiting({ role: 'child', display_name: val('ca-name'), avatar: chosenAvatar });
       } catch (e) {
         showChildAuth(mode, e.message || 'Something went wrong — try again.');
       }
@@ -427,7 +565,7 @@
       '<div class="card card-yellow" style="max-width:520px; margin:18px auto 0; text-align:center;">' +
         '<div class="label">Your family linking code</div>' +
         '<div class="big-number" style="font-size:clamp(44px, 12vw, 64px); letter-spacing:0.12em; margin:10px 0;">' + esc(code || '••••••••') + '</div>' +
-        '<p style="font-weight:700; margin:0;">Share this code with your child — they’ll type it in when they sign up, and with any co-parent who joins your family.</p>' +
+        '<p style="font-weight:700; margin:0;">Share this code with your child — they’ll type it in when they sign up, and with any co-parent who joins your family. Nobody gets in on the code alone: you approve every request in Settings.</p>' +
       '</div>' +
       '<p style="text-align:center; margin-top:20px;">' +
         '<a class="btn btn-primary btn-big" style="max-width:520px;" href="parent.html">Start using Dada Bucks →</a></p>' +
@@ -437,33 +575,65 @@
 
   function showWaiting(profile) {
     var name = (profile && profile.display_name) || 'friend';
-    var avatar = (profile && profile.avatar) || '👸';
+    var isCoparent = profile && profile.role === 'coparent';
+    var avatar = (profile && profile.avatar) || (isCoparent ? '🧑‍🤝‍🧑' : '👸');
+    var body = isCoparent
+      ? 'The family admin needs to say yes before you can see the family’s Dada Bucks.<br>' +
+        'Ask them to open Dada Bucks and look in <strong>Settings → Link requests</strong>. ' +
+        'Nothing about the family is visible to you until then.'
+      : 'A grown-up needs to say yes before your Bucks open up.<br>' +
+        'Ask them to open Dada Bucks and look in <strong>Settings → Link requests</strong>.';
     setView(
       '<div class="card card-pink animate-pop" style="max-width:520px; margin:26px auto 0; text-align:center;">' +
         '<div class="avatar-big animate-bounce-soft">' + esc(avatar) + '</div>' +
         '<div class="card-title">Almost there, ' + esc(name) + '!</div>' +
-        '<p class="muted" style="margin-top:8px;">A grown-up needs to say yes before your Bucks open up.<br>' +
-        'Ask them to open Dada Bucks and look in <strong>Settings → Link requests</strong>.</p>' +
+        '<p class="muted" style="margin-top:8px;">' + body + '</p>' +
         '<div style="font-size:40px;" class="animate-wiggle">📬</div>' +
+        '<p style="margin-top:14px;"><button class="btn" id="waiting-check">Check again</button></p>' +
       '</div>' +
       '<p style="text-align:center; margin-top:20px;"><button class="btn" id="waiting-signout">Sign out</button></p>'
     );
+    document.getElementById('waiting-check').addEventListener('click', async function () {
+      var context = await Store.loadContext().catch(function () { return null; });
+      if (context && context.profile) routeProfile(context.profile);
+    });
     document.getElementById('waiting-signout').addEventListener('click', async function () {
       await Store.signOut();
       showLanding();
     });
   }
 
-  function showCheckEmail() {
+  // Sign-up email confirmation by code. Shown only when the dashboard
+  // has Confirm email ON (signUp returned no session); with it OFF the
+  // sign-up flows never land here.
+  function showEmailCode(intent, errorText) {
+    var email = (intent && intent.email) || '';
     setView(
-      '<div class="card card-cream" style="max-width:520px; margin:26px auto 0; text-align:center;">' +
-        '<div style="font-size:52px;">📧</div>' +
-        '<div class="card-title">Check your email!</div>' +
-        '<p class="muted" style="margin-top:8px;">We sent a confirmation link. Tap it, then come back and sign in — we’ll finish setting things up together.</p>' +
+      '<h2 class="section-title" style="color:#fff; text-align:center;">Check your email 📧</h2>' +
+      '<div class="card card-cream" style="max-width:520px; margin:18px auto 0;">' +
+        '<p class="muted" style="margin-top:0;">We emailed a 6-digit code to <strong>' + esc(email) + '</strong>. ' +
+        'Type it here to confirm your email and finish creating your account. ' +
+        'Kids: you’ll need to open that email inbox (ask a grown-up to help).</p>' +
+        '<div class="field" style="margin-bottom:12px;"><span class="label">6-digit code</span>' +
+          '<input class="input" id="ec-code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="123456" style="letter-spacing:0.3em; text-align:center; font-size:22px;"></div>' +
+        errorNote(errorText) +
+        '<button class="btn btn-primary btn-big" id="ec-submit" style="margin-top:8px;">Confirm my email</button>' +
+        '<p style="text-align:center; margin:14px 0 0;"><button class="btn btn-small" id="ec-resend">Resend code</button></p>' +
+        '<p class="muted" style="text-align:center; margin:12px 0 0;">Wrong email, or already confirmed? <button class="btn btn-small" id="ec-signin">Sign in</button></p>' +
       '</div>' +
       backLink()
     );
-    wireBack();
+    wireBack(showLanding);
+    document.getElementById('ec-signin').addEventListener('click', function () { showSignIn(); });
+    wireResend('ec-resend', function () { return Store.resendSignupCode(email); });
+    document.getElementById('ec-submit').addEventListener('click', async function (ev) {
+      var code = val('ec-code');
+      if (!code) { toast('Type the code from the email first.'); return; }
+      busy(ev.target, true);
+      var result = await Store.verifySignupCode(email, code);
+      if (!result.ok) { showEmailCode(intent, result.reason); return; }
+      await finishIntent(intent);
+    });
   }
 
   /* --------------------------------------------------------- finish setup */
@@ -543,13 +713,13 @@
         if (role === 'coparent') {
           result = await Store.finishSetupCoparent(val('fs-code'), val('fs-name'));
           if (!result.ok) { showFinishSetup(result.reason); return; }
-          window.location.replace('parent.html');
+          showWaiting({ role: 'coparent', display_name: val('fs-name') });
           return;
         }
         if (!val('fs-name')) { toast('Tell us your name first!'); busy(ev.target, false); return; }
         result = await Store.finishSetupChild({ name: val('fs-name'), avatar: chosenAvatar, code: val('fs-code') });
         if (!result.ok) { showFinishSetup(result.reason); return; }
-        showWaiting({ display_name: val('fs-name'), avatar: chosenAvatar });
+        showWaiting({ role: 'child', display_name: val('fs-name'), avatar: chosenAvatar });
       } catch (e) {
         showFinishSetup(e.message || 'Something went wrong — try again.');
       }
