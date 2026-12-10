@@ -131,8 +131,8 @@ the linking code to re-apply — a grown-up still has to say yes.
 | Page          | Who it's for | What's in it |
 |---------------|--------------|--------------|
 | `index.html`  | Everyone     | Landing page (logged-out) + entry/onboarding: single sign-in form, forgot-password by emailed code (+ recovery link), email-confirmation code screen, Create account → role question ("I'm a Parent" / "I'm a Child") → sign-up, linking-code + waiting success screens, finish-setup fallback. Signed-in users skip the landing page. |
-| `parent.html` | Grown-ups    | **Home** (vault + child stash + savings, today's earnings, strikes, pending requests, link-request banner) · **Earn** (task tracker with + / −) · **Requests** (approve / deny spends from any child) · **Settings** (family linking code + rotate, link requests, family members + remove, my-profile editor, account & security, vault max editor, manage tasks & treats, reset strikes, transaction history — recent 5 with expand/collapse to the latest 50). A **Managing** dropdown at the top picks which child you're looking at (all children share the one family linking code). |
-| `kid.html`    | Kids only    | **💰 My Bucks** (giant balance + a savings card that taps through to…) · **🛒 Shop** (build a treat request) · **🐷 Savings** (savings balance, how interest grows, Deposit/Withdraw buttons, then 🏆 Savings Achievements — the 100→+1/day ladder with reached tiers checked/crossed off as Completed) · **😀 Me** (profile editor: name + avatar, balance, history — recent 5 with expand/collapse) |
+| `parent.html` | Grown-ups    | **Home** (vault + child stash + savings, today's earnings, strikes, pending requests, link-request banner) · **Earn** (task tracker with + / −) · **Requests** (approve / deny spends from any child) · **Settings** (native-style hub: profile header card, then grouped icon rows with chevrons — General: Account Details (name/picture/phone/email), Security (password, delete account at the bottom), Family (linking code + rotate, link requests with count badge, members + remove); Family & Bucks: Vault & Rules, Tasks & Payouts, Edit Treats, Transaction History — recent 5 with expand/collapse to the latest 50; Reset group at the very bottom: reset today's strikes, reset Bucks & history. Rows tap through to sub-pages with a ‹ Settings back button; tapping the Settings tab returns to the hub). A **Managing** dropdown at the top picks which child you're looking at (all children share the one family linking code). |
+| `kid.html`    | Kids only    | **💰 My Bucks** (giant balance + a savings card that taps through to…) · **🛒 Shop** (build a treat request) · **🐷 Savings** (savings balance, how interest grows, Deposit/Withdraw buttons, then 🏆 Savings Achievements — the 100→+1/day ladder with reached tiers checked/crossed off as Completed) · **😀 Me** (hub: balance/savings header card, then My Profile / My Account / My History rows tapping through to sub-pages with a ‹ Me back button; history is recent 5 with expand/collapse) |
 
 Both app pages require a signed-in session of the right role and bounce
 everyone else back to `index.html`. `kid.html` deliberately contains **no**
@@ -272,13 +272,13 @@ everywhere; eventual publishable iOS app, one step at a time. Supabase
 Auth + RLS + RPCs carry over to native unchanged; account deletion
 (App Store requirement) is already in scope above. Before publishing:
 Sign in with Apple if social login is ever added, and a kids-privacy /
-parental-gate review. Settings will become a native-style hub
-(Profile · Account & Security · Family · Vault & Rules · Tasks ·
-Treats/Shop · History · About/Help) once Cesar's reference screenshot
-is brainstormed — the new account cards are already self-contained
-sections (`data-settings-section`) that can move into hub sub-pages
-unchanged. Kid "Me" stays simple: profile, email/password, history —
-no danger zone, no family controls.
+parental-gate review. Settings is now a native-style hub (built Dec 10
+from Cesar's reference screenshots — structure borrowed, V3 look kept):
+profile header card, grouped icon rows with chevrons, tap-through
+sub-pages with back buttons, resets at the hub bottom, delete account
+at the bottom of Security. Kid "Me" uses the same pattern, kept
+simple: profile, email/password, history — no danger zone, no family
+controls.
 
 **Installable PWA (approved Dec 10, 2026):** `manifest.webmanifest` +
 coin icons (`icons/`, incl. maskable + apple-touch) make the site
