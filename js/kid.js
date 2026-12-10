@@ -374,16 +374,26 @@
         '<div class="big-number" style="font-size:48px;">' + s.childBalance + ' DB</div>' +
         '<p class="muted" style="margin:4px 0 0;">🐷 In savings: <strong style="color:#1A1A2E;">' + s.savings + ' DB</strong></p>' +
       '</div>' +
-      '<div class="card" style="margin-top:16px;">' +
+      '<div class="card" style="margin-top:16px;" data-settings-section="profile">' +
         '<div class="card-title">My profile ✏️</div>' +
         '<label class="field" style="margin-top:12px;"><span class="label">My name</span>' +
           '<input class="input" id="me-name" value="' + esc(s.child.name) + '" maxlength="60"></label>' +
         '<div class="label" style="margin-top:12px;">My picture</div>' +
         avatarGrid +
         '<button class="btn btn-primary" id="me-save" style="margin-top:14px;">Save my profile</button>' +
-        '<div class="label" style="margin-top:18px;">My password 🔑</div>' +
+      '</div>' +
+      '<div class="card" style="margin-top:16px;" data-settings-section="account-security">' +
+        '<div class="card-title">My account 🔑</div>' +
+        '<div class="label" style="margin-top:12px;">My email</div>' +
+        '<p style="font-weight:800; margin:4px 0 0;">' + esc((CTX.user && CTX.user.email) || '') + '</p>' +
+        '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:10px;">' +
+          '<input class="input" id="me-email" type="email" placeholder="New email address" autocomplete="email" style="flex:1; min-width:190px;">' +
+          '<button class="btn" id="me-email-save">Change email</button>' +
+        '</div>' +
+        '<p class="muted" style="margin:8px 0 0;">Ask a grown-up to help — confirmation link(s) get emailed, and the address only changes once they are clicked.</p>' +
+        '<div class="label" style="margin-top:18px;">My password</div>' +
         '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:8px;">' +
-          '<input class="input" id="me-pass1" type="password" placeholder="New password" autocomplete="new-password" style="flex:1; min-width:150px;">' +
+          '<input class="input" id="me-pass1" type="password" placeholder="New password (' + Store.PASSWORD_MIN + '+ characters)" autocomplete="new-password" style="flex:1; min-width:150px;">' +
           '<input class="input" id="me-pass2" type="password" placeholder="Type it again" autocomplete="new-password" style="flex:1; min-width:150px;">' +
         '</div>' +
         '<button class="btn" id="me-pass-save" style="margin-top:10px;">Change my password</button>' +
@@ -407,6 +417,13 @@
         (CTX.profile.avatar || '😀') + ' ' + (CTX.profile.display_name || 'Kid');
       toast('Profile saved! ✨');
       refresh();
+    });
+    document.getElementById('me-email-save').addEventListener('click', async function () {
+      var r = await Store.changeEmail(document.getElementById('me-email').value);
+      toast(r.ok
+        ? 'Check the email — a grown-up can help click the confirmation link(s). 📧'
+        : r.reason);
+      if (r.ok) refresh();
     });
     document.getElementById('me-pass-save').addEventListener('click', async function () {
       var p1 = document.getElementById('me-pass1').value;
