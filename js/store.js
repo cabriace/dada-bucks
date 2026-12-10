@@ -38,9 +38,14 @@
  *   - Every earn / spend / forfeit / undo creates a timestamped transaction.
  *
  * Accounts (see js/auth.js for the screens):
- *   - Parent sign-up creates a family + linking code and seeds it.
- *   - Co-Parent / Child sign-up joins a family via the linking code.
- *   - Children join as link_status 'pending' until a parent confirms them.
+ *   - Parent sign-up creates a family + linking code and seeds it. The
+ *     founding parent (role 'parent') is the family ADMIN.
+ *   - Co-Parent / Child sign-up joins a family via the linking code and
+ *     starts link_status 'pending': children need any grown-up's yes,
+ *     co-parents need the ADMIN's yes (a leaked code alone grants nothing).
+ *   - Email codes: if Supabase email confirmation is ON, sign-up pauses
+ *     for the emailed 6-digit code; password reset accepts a code too
+ *     (the reset LINK keeps working). See README dashboard steps.
  *
  * NOTE on consistency (Dec 10, 2026 security pass): every mutation is
  * RPC-FIRST — it calls a security-definer Postgres function
@@ -171,7 +176,12 @@
     return { data: res.data };
   }
   function isParentCtx() {
-    return !!(ctx && ctx.profile && ctx.profile.role !== 'child');
+    return !!(ctx && ctx.profile && ctx.profile.role !== 'child' &&
+              ctx.profile.link_status === 'active');
+  }
+  function isAdminCtx() {
+    return !!(ctx && ctx.profile && ctx.profile.role === 'parent' &&
+              ctx.profile.link_status === 'active');
   }
   var MIGRATION_PENDING = 'The security update has not been applied yet, so this is not available. ' +
     'A grown-up needs to run the Dec 10 migration in the Supabase SQL Editor first (see README).';
@@ -205,15 +215,15 @@
 
     var profile = profRes.data;
     var family = null;
-    if (profile.family_id) {
+    if (profile.family_id && profile.link_status === 'active') {
       var famRes = await sb.from('families').select('*').eq('id', profile.family_id).maybeSingle();
       if (!famRes.error) family = famRes.data;
     }
 
     var children = [];
     if (profile.role === 'child') {
-      children = [profile];
-    } else if (profile.family_id) {
+      children = profile.link_status === 'active' ? [profile] : [];
+    } else if (profile.family_id && profile.link_status === 'active') {
       var chRes = await sb.from('profiles')
         .select('*')
         .eq('family_id', profile.family_id)
@@ -330,7 +340,7 @@
       display_name: (fields.displayName && String(fields.displayName).trim().slice(0, 60)) || nameFromEmail(user.email),
       avatar: fields.avatar || null,
       phone: fields.phone || null,
-      link_status: role === 'child' ? 'pending' : 'active'
+      link_status: 'pending'  // children AND co-parents wait for a yes
     });
     if (profRes.error) return fail(errMsg(profRes.error, 'Could not save your profile.'));
     ctx = null;
@@ -360,18 +370,18 @@
     if (invalid) return invalid;
     var res = await sb.auth.signUp({ email: email, password: args.password });
     if (res.error) return fail(errMsg(res.error, 'Sign-up failed.'));
-    if (!res.data.session) return { ok: true, needsEmailConfirm: true };
+    if (!res.data.session) return { ok: true, needsEmailConfirm: true, email: email };
     return createFamilyFor(res.data.user, 'parent', args.phone, args.name);
   }
 
-  /** Co-Parent sign-up: joins the family named by the linking code. */
+  /** Co-Parent sign-up: joins by linking code, PENDING until the family admin says yes. */
   async function signUpCoparent(args) {
     var email = normalizeEmail(args.email);
     var invalid = validateSignup(email, args.password);
     if (invalid) return invalid;
     var res = await sb.auth.signUp({ email: email, password: args.password });
     if (res.error) return fail(errMsg(res.error, 'Sign-up failed.'));
-    if (!res.data.session) return { ok: true, needsEmailConfirm: true };
+    if (!res.data.session) return { ok: true, needsEmailConfirm: true, email: email };
     var joined = await joinFamilyFor(res.data.user, 'coparent',
       { code: args.code, phone: args.phone, displayName: args.name });
     if (!joined.ok) return joined;
@@ -381,7 +391,7 @@
   /**
    * Child sign-up: name + avatar + email + password + parent linking code.
    * The profile starts as 'pending' — a grown-up must confirm before the
-   * child can use the app (see confirmChild).
+   * child can use the app (see confirmMember).
    */
   async function signUpChild(args) {
     var email = normalizeEmail(args.email);
@@ -389,7 +399,7 @@
     if (invalid) return invalid;
     var res = await sb.auth.signUp({ email: email, password: args.password });
     if (res.error) return fail(errMsg(res.error, 'Sign-up failed.'));
-    if (!res.data.session) return { ok: true, needsEmailConfirm: true };
+    if (!res.data.session) return { ok: true, needsEmailConfirm: true, email: email };
     var joined = await joinFamilyFor(res.data.user, 'child', {
       code: args.code, displayName: args.name, avatar: args.avatar
     });
@@ -445,12 +455,13 @@
   }
 
   /**
-   * Forgot password: ask Supabase to email a recovery link back to
-   * index.html (auth.js shows the set-a-new-password screen there).
-   * Always reports success so the form cannot be used to probe which
-   * emails have accounts. NOTE: delivery depends on Supabase Auth email
-   * settings — the built-in sender is rate-limited and team-only;
-   * production needs custom SMTP (see README decisions).
+   * Forgot password: ask Supabase to email a recovery code (and link,
+   * if the template includes one) — auth.js offers code entry first and
+   * the link landing keeps working. Always reports success so the form
+   * cannot be used to probe which emails have accounts. NOTE: delivery
+   * depends on Supabase Auth email settings — the built-in sender is
+   * rate-limited and team-only; production needs custom SMTP and the
+   * {{ .Token }} template variable (see README dashboard steps).
    */
   async function requestPasswordReset(email) {
     email = normalizeEmail(email);
@@ -458,6 +469,103 @@
     try {
       await sb.auth.resetPasswordForEmail(email, { redirectTo: appIndexUrl() });
     } catch (e) { /* generic response either way */ }
+    return { ok: true };
+  }
+
+  /* ------------------------------------------------------ email codes */
+  // Sign-up confirmation + password reset by emailed code (Mr Cesar's
+  // Dec 10 direction). These only come into play when the Supabase
+  // dashboard has Confirm email ON and the email templates include
+  // {{ .Token }}; with confirmation OFF, sign-up never pauses here.
+  function normalizeOtp(code) { return String(code || '').replace(/\D/g, ''); }
+  function otpError(error, fallback) {
+    var msg = String((error && error.message) || '');
+    if (/expired|invalid|token|otp/i.test(msg)) {
+      return 'That code is wrong or has expired — check the email and try again, or resend a fresh code.';
+    }
+    if (/rate|too many|security purposes/i.test(msg)) {
+      return 'Too many tries just now — wait a minute, then resend a fresh code.';
+    }
+    return msg || fallback;
+  }
+
+  /** Verify the sign-up confirmation code; on success a session exists. */
+  async function verifySignupCode(email, code) {
+    email = normalizeEmail(email);
+    code = normalizeOtp(code);
+    if (!validEmail(email)) return fail('That email address doesn’t look right.');
+    if (code.length < 6 || code.length > 10) {
+      return fail('Type the 6-digit code from the email.');
+    }
+    var res = await sb.auth.verifyOtp({ email: email, token: code, type: 'signup' });
+    if (res.error) return fail(otpError(res.error, 'Could not check that code.'));
+    ctx = null;
+    return { ok: true, user: res.data && res.data.user };
+  }
+
+  /** Resend the sign-up confirmation code. */
+  async function resendSignupCode(email) {
+    email = normalizeEmail(email);
+    if (!validEmail(email)) return fail('That email address doesn’t look right.');
+    var res = await sb.auth.resend({
+      type: 'signup', email: email,
+      options: { emailRedirectTo: appIndexUrl() }
+    });
+    if (res.error) return fail(otpError(res.error, 'Could not resend the code.'));
+    return { ok: true };
+  }
+
+  /**
+   * Finish onboarding after the email code verified (or a confirmation
+   * link landed): run the create/join captured at sign-up. The intent
+   * never contains the password. kind: 'parent' | 'coparent' | 'child'.
+   */
+  async function completeSignupIntent(intent) {
+    var session = await getSession();
+    if (!session) return fail('You are signed out — sign in to finish setting up.');
+    var existing = await loadContext();
+    if (existing && existing.profile) return { ok: true, alreadySetUp: true, profile: existing.profile };
+    if (!intent || intent.kind === 'parent') {
+      return createFamilyFor(session.user, 'parent',
+        intent && intent.phone, intent && intent.name);
+    }
+    if (intent.kind === 'coparent') {
+      var joinedCo = await joinFamilyFor(session.user, 'coparent',
+        { code: intent.code, phone: intent.phone, displayName: intent.name });
+      if (!joinedCo.ok) return joinedCo;
+      return { ok: true, pending: true, role: 'coparent' };
+    }
+    if (intent.kind === 'child') {
+      var joinedKid = await joinFamilyFor(session.user, 'child',
+        { code: intent.code, displayName: intent.name, avatar: intent.avatar });
+      if (!joinedKid.ok) return joinedKid;
+      return { ok: true, pending: true, role: 'child' };
+    }
+    return fail('Finish setting up your account first.');
+  }
+
+  /**
+   * Password reset by code: verify the recovery code, then set the new
+   * password on the session it creates. verified:true on a password-set
+   * failure lets the UI fall back to the set-password screen.
+   */
+  async function resetPasswordWithCode(email, code, newPassword) {
+    email = normalizeEmail(email);
+    code = normalizeOtp(code);
+    if (!validEmail(email)) return fail('That email address doesn’t look right.');
+    if (code.length < 6 || code.length > 10) {
+      return fail('Type the 6-digit code from the email.');
+    }
+    if (!validNewPassword(newPassword)) {
+      return fail('Your new password needs at least ' + PASSWORD_MIN + ' characters.');
+    }
+    var res = await sb.auth.verifyOtp({ email: email, token: code, type: 'recovery' });
+    if (res.error) return fail(otpError(res.error, 'Could not check that code.'));
+    ctx = null;
+    var changed = await changePassword(newPassword);
+    if (!changed.ok) {
+      return { ok: false, verified: true, reason: changed.reason };
+    }
     return { ok: true };
   }
 
@@ -490,7 +598,7 @@
 
   /** Grown-up only: mint a fresh linking code; the old one stops working. */
   async function rotateLinkingCode() {
-    if (!ctx || !ctx.profile || ctx.profile.role === 'child') {
+    if (!isParentCtx()) {
       return fail('Only a grown-up can change the linking code.');
     }
     var rpc = await callRpc('dada_rotate_linking_code', {});
@@ -529,7 +637,7 @@
 
   /** Grown-up removes a child account; Bucks return to the vault (RPC). */
   async function deleteChildAccount(childId, password) {
-    if (!ctx || !ctx.profile || ctx.profile.role === 'child') {
+    if (!isParentCtx()) {
       return fail('Only a grown-up can remove a child account.');
     }
     var check = await reauth(password);
@@ -539,6 +647,31 @@
     if (rpc.error) return fail(errMsg(rpc.error, 'Could not remove that child account.'));
     ctx = await loadContext();
     return { ok: true };
+  }
+
+  /**
+   * Family ADMIN (founding parent) removes a co-parent account entirely
+   * — e.g. a stranger who joined through a leaked linking code and was
+   * accepted by mistake. Deletes the auth account server-side (RPC), so
+   * they cannot sign back in; suggestRotate reminds the UI to offer a
+   * fresh linking code, since the removed person knew the old one.
+   * No direct-write fallback: only the RPC can delete an auth account,
+   * so pre-migration this fails plainly. Co-parents cannot do this.
+   */
+  async function removeCoparent(memberId, password) {
+    if (!isAdminCtx()) {
+      return fail('Only the family admin (the parent who created the family) can remove a co-parent.');
+    }
+    if (ctx.profile.id === memberId) {
+      return fail('You cannot remove your own admin account here.');
+    }
+    var check = await reauth(password);
+    if (!check.ok) return check;
+    var rpc = await callRpc('dada_remove_coparent', { p_member_id: memberId });
+    if (rpc.missing) return fail(MIGRATION_PENDING);
+    if (rpc.error) return fail(errMsg(rpc.error, 'Could not remove that co-parent.'));
+    ctx = await loadContext();
+    return { ok: true, suggestRotate: true };
   }
 
   /* --------------------------------------------------- low-level readers */
@@ -1073,59 +1206,92 @@
     return { ok: true };
   }
 
-  /* --------------------------------------------------- child link requests */
-  /** Children in this family still waiting for a grown-up's yes. */
-  async function listPendingChildren() {
-    var fid = familyId();
+  /* --------------------------------------------------- family members */
+  /** Everyone in the family (grown-up view): admin, co-parents, children. */
+  async function listFamilyMembers() {
+    if (!isParentCtx()) return [];
     var res = await sb.from('profiles').select('*')
-      .eq('family_id', fid).eq('role', 'child').eq('link_status', 'pending')
+      .eq('family_id', familyId())
       .order('created_at', { ascending: true });
     if (res.error) throw new Error(res.error.message);
     return res.data || [];
   }
 
-  /** Confirm a pending child: activate the profile + open their stash. */
-  async function confirmChildDirect(childId) {
-    if (!ctx || !ctx.profile || ctx.profile.role === 'child') {
-      return fail('Only a grown-up can confirm a link request.');
+  /** Pending link requests: children AND co-parents waiting for a yes. */
+  async function listPendingMembers() {
+    if (!isParentCtx()) return [];
+    var res = await sb.from('profiles').select('*')
+      .eq('family_id', familyId()).eq('link_status', 'pending')
+      .in('role', ['child', 'coparent'])
+      .order('created_at', { ascending: true });
+    if (res.error) throw new Error(res.error.message);
+    return res.data || [];
+  }
+
+  /** Back-compat: pending children only. */
+  async function listPendingChildren() {
+    var all = await listPendingMembers();
+    return all.filter(function (m) { return m.role === 'child'; });
+  }
+
+  // Approver rule, enforced again server-side in the RPC: children need
+  // any active grown-up; co-parents need the family ADMIN, so a leaked
+  // linking code can never quietly add another grown-up.
+  function canDecideLink(target) {
+    if (!isParentCtx() || !target) return false;
+    if (target.role === 'child') return true;
+    if (target.role === 'coparent') return isAdminCtx();
+    return false;
+  }
+
+  async function fetchPendingMember(memberId) {
+    var check = await sb.from('profiles').select('*').eq('id', memberId).maybeSingle();
+    if (check.error || !check.data || check.data.link_status !== 'pending' ||
+        check.data.family_id !== familyId() ||
+        (check.data.role !== 'child' && check.data.role !== 'coparent')) {
+      return null;
     }
-    var check = await sb.from('profiles').select('*').eq('id', childId).maybeSingle();
-    if (check.error || !check.data || check.data.role !== 'child' ||
-        check.data.link_status !== 'pending' || check.data.family_id !== familyId()) {
-      return fail('That link request is no longer waiting.');
+    return check.data;
+  }
+
+  /** Confirm a pending member (pre-migration direct path). */
+  async function confirmMemberDirect(memberId) {
+    var target = await fetchPendingMember(memberId);
+    if (!target) return fail('That link request is no longer waiting.');
+    if (!canDecideLink(target)) {
+      return fail(target.role === 'coparent'
+        ? 'Only the family admin can approve a co-parent.'
+        : 'Only a grown-up can confirm a link request.');
     }
     var up = await sb.from('profiles')
-      .update({ link_status: 'active' }).eq('id', childId);
+      .update({ link_status: 'active' }).eq('id', memberId);
     if (up.error) return fail(up.error.message);
-    var cs = await sb.from('child_state')
-      .upsert({ child_id: childId, balance: 0 }, { onConflict: 'child_id', ignoreDuplicates: true });
-    if (cs.error) return fail(cs.error.message);
-    if (ctx) {
-      var fresh = await loadContext();
-      if (fresh) ctx = fresh;
+    if (target.role === 'child') {
+      var cs = await sb.from('child_state')
+        .upsert({ child_id: memberId, balance: 0 },
+                { onConflict: 'child_id', ignoreDuplicates: true });
+      if (cs.error) return fail(cs.error.message);
     }
-    return { ok: true };
+    ctx = await loadContext();
+    return { ok: true, role: target.role };
   }
 
   /**
-   * Decline a pending child: delete the profile row. NOTE: the child's
-   * auth account still exists (only an admin API could delete it), but
-   * with no profile they land on the "finish setup" screen if they sign
-   * in — they would need the linking code again to re-apply. Documented
-   * in README.
+   * Decline a pending member (pre-migration direct path): delete the
+   * profile row. The auth account remains and would need the linking
+   * code again to re-apply — and another yes. Documented in README.
    */
-  async function declineChildDirect(childId) {
-    if (!ctx || !ctx.profile || ctx.profile.role === 'child') {
-      return fail('Only a grown-up can decline a link request.');
+  async function declineMemberDirect(memberId) {
+    var target = await fetchPendingMember(memberId);
+    if (!target) return fail('That link request is no longer waiting.');
+    if (!canDecideLink(target)) {
+      return fail(target.role === 'coparent'
+        ? 'Only the family admin can decline a co-parent.'
+        : 'Only a grown-up can decline a link request.');
     }
-    var check = await sb.from('profiles').select('*').eq('id', childId).maybeSingle();
-    if (check.error || !check.data || check.data.role !== 'child' ||
-        check.data.link_status !== 'pending' || check.data.family_id !== familyId()) {
-      return fail('That link request is no longer waiting.');
-    }
-    var del = await sb.from('profiles').delete().eq('id', childId);
+    var del = await sb.from('profiles').delete().eq('id', memberId);
     if (del.error) return fail(del.error.message);
-    return { ok: true };
+    return { ok: true, role: target.role };
   }
 
   /* --------------------------------------------------- task / treat admin */
@@ -1303,7 +1469,7 @@
             { event: '*', schema: 'public', table: 'child_state', filter: 'child_id=eq.' + childId }, cb)
           .subscribe()
       );
-    } else if (ctx.profile.family_id) {
+    } else if (ctx.profile.family_id && ctx.profile.link_status === 'active') {
       var fid = ctx.profile.family_id;
       channels.push(
         sb.channel('dada-family-' + fid)
@@ -1411,26 +1577,43 @@
     return { ok: true };
   }
 
-  async function confirmChild(childId) {
-    if (!ctx || !ctx.profile || ctx.profile.role === 'child') {
-      return fail('Only a grown-up can confirm a link request.');
+  async function confirmMember(memberId) {
+    if (!isParentCtx()) return fail('Only a grown-up can confirm a link request.');
+    var target = await fetchPendingMember(memberId);
+    if (!target) return fail('That link request is no longer waiting.');
+    if (!canDecideLink(target)) {
+      return fail('Only the family admin can approve a co-parent.');
     }
-    var rpc = await callRpc('dada_confirm_child', { p_child_id: childId });
-    if (rpc.missing) return confirmChildDirect(childId);
+    var rpc = await callRpc('dada_confirm_member', { p_member_id: memberId });
+    if (rpc.missing && target.role === 'child') {
+      // Older migration (child-only RPC) applied, newer one not yet.
+      rpc = await callRpc('dada_confirm_child', { p_child_id: memberId });
+    }
+    if (rpc.missing) return confirmMemberDirect(memberId);
     if (rpc.error) return fail(errMsg(rpc.error, 'Could not confirm that link request.'));
     ctx = await loadContext();
-    return { ok: true };
+    return { ok: true, role: target.role };
   }
 
-  async function declineChild(childId) {
-    if (!ctx || !ctx.profile || ctx.profile.role === 'child') {
-      return fail('Only a grown-up can decline a link request.');
+  async function declineMember(memberId) {
+    if (!isParentCtx()) return fail('Only a grown-up can decline a link request.');
+    var target = await fetchPendingMember(memberId);
+    if (!target) return fail('That link request is no longer waiting.');
+    if (!canDecideLink(target)) {
+      return fail('Only the family admin can decline a co-parent.');
     }
-    var rpc = await callRpc('dada_decline_child', { p_child_id: childId });
-    if (rpc.missing) return declineChildDirect(childId);
+    var rpc = await callRpc('dada_decline_member', { p_member_id: memberId });
+    if (rpc.missing && target.role === 'child') {
+      rpc = await callRpc('dada_decline_child', { p_child_id: memberId });
+    }
+    if (rpc.missing) return declineMemberDirect(memberId);
     if (rpc.error) return fail(errMsg(rpc.error, 'Could not decline that link request.'));
-    return { ok: true };
+    return { ok: true, role: target.role };
   }
+
+  // Back-compat names (child link requests).
+  async function confirmChild(childId) { return confirmMember(childId); }
+  async function declineChild(childId) { return declineMember(childId); }
 
   async function addTask(name, icon, payout, max) {
     if (!isParentCtx()) return fail('Only a grown-up can manage tasks.');
@@ -1556,11 +1739,17 @@
     signOut: signOut,
     changePassword: changePassword,
     requestPasswordReset: requestPasswordReset,
+    verifySignupCode: verifySignupCode,
+    resendSignupCode: resendSignupCode,
+    completeSignupIntent: completeSignupIntent,
+    resetPasswordWithCode: resetPasswordWithCode,
     changeEmail: changeEmail,
     onAuthChange: onAuthChange,
     rotateLinkingCode: rotateLinkingCode,
     deleteMyAccount: deleteMyAccount,
     deleteChildAccount: deleteChildAccount,
+    removeCoparent: removeCoparent,
+    isAdmin: isAdminCtx,
 
     // economy
     loadSnapshot: loadSnapshot,
@@ -1578,8 +1767,12 @@
     approveRequest: approveRequest,
     denyRequest: denyRequest,
 
-    // child link requests
+    // family members + link requests
+    listFamilyMembers: listFamilyMembers,
+    listPendingMembers: listPendingMembers,
     listPendingChildren: listPendingChildren,
+    confirmMember: confirmMember,
+    declineMember: declineMember,
     confirmChild: confirmChild,
     declineChild: declineChild,
 
