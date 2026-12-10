@@ -72,8 +72,8 @@ the linking code to re-apply — a grown-up still has to say yes.
 | Page          | Who it's for | What's in it |
 |---------------|--------------|--------------|
 | `index.html`  | Everyone     | Entry + onboarding: role selection ("I'm a Parent" / "I'm a Child"), sign-in, sign-up, linking-code + waiting success screens, finish-setup fallback |
-| `parent.html` | Grown-ups    | **Home** (vault + child stash, today's earnings, strikes, pending requests, link-request banner) · **Earn** (task tracker with + / −) · **Requests** (approve / deny spends from any child) · **Settings** (family linking code, link requests, manage tasks & treats, reset strikes, transaction history). With more than one child, a child switcher appears at the top. |
-| `kid.html`    | Kids only    | **💰 My Bucks** (giant balance + saving-goal meter) · **🛒 Shop** (build a treat request) · **😀 Me** (avatar, balance, history) |
+| `parent.html` | Grown-ups    | **Home** (vault + child stash + savings, today's earnings, strikes, pending requests, link-request banner) · **Earn** (task tracker with + / −) · **Requests** (approve / deny spends from any child) · **Settings** (family linking code, link requests, my-profile editor, vault max editor, manage tasks & treats, reset strikes, transaction history). A **Managing** dropdown at the top picks which child you're looking at (all children share the one family linking code). |
+| `kid.html`    | Kids only    | **💰 My Bucks** (giant balance + a savings card that taps through to…) · **🛒 Shop** (build a treat request) · **🐷 Savings** (savings balance, how interest grows, the 100→+1/day ladder, move Bucks in/out) · **😀 Me** (profile editor: name + avatar, balance, history) |
 
 Both app pages require a signed-in session of the right role and bounce
 everyone else back to `index.html`. `kid.html` deliberately contains **no**
@@ -82,9 +82,19 @@ cannot reach grown-up functions.
 
 ## How it works (the rules, enforced in code)
 
-- The family **Vault** starts full at **1000 DB** (hard cap). Earning pays
-  a child *from* the vault; approved spending returns Bucks *to* the
-  vault — so vault + all child stashes always total 1000.
+- The family **Vault** starts full at **1000 DB**. A parent can change
+  the family's max in Settings (raising it mints the difference into the
+  vault; it can't go below the Bucks already in circulation). Earning
+  pays a child *from* the vault; approved spending returns Bucks *to*
+  the vault — so vault + all child stashes + savings always total the cap.
+- **Savings & interest:** a child can move Bucks into Savings. Every full
+  **100 DB saved earns 1 DB per day**, paid from the vault into Savings so
+  it compounds (200 → +2/day, 300 → +3/day…). Interest is credited lazily
+  whenever a page loads (`Store.applyInterest`), tracked per child by
+  `child_state.interest_through`. Moves are blocked while a spend request
+  is pending. Database columns: `child_state.savings`,
+  `child_state.interest_through`, `family_state.vault_cap` (see
+  `supabase/migration-2026-12-09-savings.sql`).
 - **Tasks** have a payout and a daily max. Progress is keyed by calendar
   date (`task_progress.day` / `daily_state.day`): a new day resets counts
   **and** strikes automatically.
