@@ -2,8 +2,16 @@
 -- Dada Bucks migration — 2026-12-10 — accounts + security hardening
 -- ----------------------------------------------------------------------------
 -- WHAT THIS DOES
---   * Role-aware Row Level Security: pending children see only their own
---     profile; active children can read only their own state/requests/
+--   * Family admin model: the founding parent (role 'parent') is the
+--     admin. Co-parents joining by linking code now land PENDING like
+--     children and need the admin's yes (children need any grown-up's);
+--     nobody joins on the code alone. The admin can remove a co-parent
+--     account entirely (dada_remove_coparent), e.g. a stranger accepted
+--     by mistake through a leaked code. Existing active co-parents are
+--     unaffected.
+--   * Role-aware Row Level Security: pending members (child or co-parent)
+--     see only their own profile; active children can read only their
+--     own state/requests/
 --     history plus the family catalog and vault; the linking code and
 --     family profile list (incl. phone numbers) are grown-up-only.
 --   * All economy/account WRITES move into security-definer RPC functions
@@ -54,9 +62,12 @@
 --     new RPCs are, by design, not reversible.
 --   * Do NOT re-run schema.sql after this migration: it would recreate
 --     the permissive Dec 9 policies/grants alongside these.
---   * Email confirmation stays OFF and no identity verification is added
---     (product decision, unchanged). Password-reset / email-change emails
---     depend on Supabase Auth email settings, not on this file.
+--   * Email codes are a dashboard setting, not SQL: the client supports
+--     sign-up confirmation + password reset by emailed 6-digit code.
+--     Turning that on needs Confirm email ON, {{ .Token }} in the
+--     'Confirm signup' / 'Reset password' templates, and custom SMTP for
+--     delivery beyond team addresses — exact steps in README. Existing
+--     accounts are unaffected either way.
 -- ============================================================================
 
 begin;
@@ -156,7 +167,7 @@ end;
 $$;
 
 -- The caller's profile row, or raise. p_active_only also requires the
--- link to be confirmed (pending children get nothing but their profile).
+-- link to be confirmed (pending members get nothing but their profile).
 create or replace function public.dada_my_profile(p_active_only boolean)
 returns public.profiles
 language plpgsql
@@ -175,7 +186,7 @@ begin
     raise exception 'Finish setting up your account first.';
   end if;
   if p_active_only and prof.link_status <> 'active' then
-    raise exception 'A grown-up still needs to confirm this account.';
+    raise exception 'This account still needs to be confirmed by the family.';
   end if;
   return prof;
 end;
@@ -194,6 +205,26 @@ begin
   prof := public.dada_my_profile(true);
   if prof.role not in ('parent', 'coparent') then
     raise exception 'Only a grown-up can do that.';
+  end if;
+  return prof;
+end;
+$$;
+
+-- The family ADMIN: the founding parent. Approves co-parents and can
+-- remove a co-parent account. Co-parents do not pass this check.
+create or replace function public.dada_require_admin()
+returns public.profiles
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  prof public.profiles;
+begin
+  prof := public.dada_my_profile(true);
+  if prof.role <> 'parent' then
+    raise exception 'Only the family admin can do that.';
   end if;
   return prof;
 end;
@@ -418,7 +449,8 @@ begin
 end;
 $$;
 
--- Join a family by linking code (co-parent active, child pending).
+-- Join a family by linking code. BOTH children and co-parents land
+-- pending: children need any grown-up's yes, co-parents the admin's.
 -- Wrong codes RETURN {ok:false} instead of raising, so the throttle
 -- counter commits (a raised exception would roll it back).
 create or replace function public.dada_join_family(
@@ -495,15 +527,80 @@ begin
   perform public.dada_family_lock(v_family_id);
   insert into public.profiles (id, family_id, role, display_name, avatar, phone, link_status)
   values (v_uid, v_family_id, p_role, left(v_name, 60), v_avatar,
-          nullif(left(trim(coalesce(p_phone, '')), 30), ''),
-          case when p_role = 'child' then 'pending' else 'active' end);
+          nullif(left(trim(coalesce(p_phone, '')), 30), ''), 'pending');
 
   delete from public.join_attempts where user_id = v_uid;
   return jsonb_build_object('ok', true, 'family_id', v_family_id,
-    'link_status', case when p_role = 'child' then 'pending' else 'active' end);
+    'link_status', 'pending');
 end;
 $$;
 
+-- Confirm a pending member. Children: any active grown-up may approve.
+-- Co-parents: ONLY the family admin, so a leaked linking code can never
+-- quietly add another grown-up to the family.
+create or replace function public.dada_confirm_member(p_member_id uuid)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  prof public.profiles;
+  target public.profiles;
+begin
+  prof := public.dada_require_parent();
+  perform public.dada_family_lock(prof.family_id);
+  select * into target from public.profiles
+    where id = p_member_id and family_id = prof.family_id
+      and role in ('child', 'coparent') and link_status = 'pending'
+    for update;
+  if not found then
+    raise exception 'That link request is no longer waiting.';
+  end if;
+  if target.role = 'coparent' and prof.role <> 'parent' then
+    raise exception 'Only the family admin can approve a co-parent.';
+  end if;
+  update public.profiles set link_status = 'active' where id = p_member_id;
+  if target.role = 'child' then
+    insert into public.child_state (child_id, balance) values (p_member_id, 0)
+      on conflict (child_id) do nothing;
+  end if;
+  return jsonb_build_object('ok', true, 'role', target.role);
+end;
+$$;
+
+-- Decline = delete the profile row only; the auth account remains and
+-- would need the linking code again to re-apply (and another yes).
+create or replace function public.dada_decline_member(p_member_id uuid)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  prof public.profiles;
+  target public.profiles;
+begin
+  prof := public.dada_require_parent();
+  perform public.dada_family_lock(prof.family_id);
+  select * into target from public.profiles
+    where id = p_member_id and family_id = prof.family_id
+      and role in ('child', 'coparent') and link_status = 'pending'
+    for update;
+  if not found then
+    raise exception 'That link request is no longer waiting.';
+  end if;
+  if target.role = 'coparent' and prof.role <> 'parent' then
+    raise exception 'Only the family admin can decline a co-parent.';
+  end if;
+  delete from public.profiles where id = p_member_id;
+  return jsonb_build_object('ok', true, 'role', target.role);
+end;
+$$;
+
+-- Back-compat child-only wrappers (older client builds).
 create or replace function public.dada_confirm_child(p_child_id uuid)
 returns jsonb
 language plpgsql
@@ -511,25 +608,15 @@ volatile
 security definer
 set search_path = public
 as $$
-declare
-  prof public.profiles;
 begin
-  prof := public.dada_require_parent();
-  perform public.dada_family_lock(prof.family_id);
-  update public.profiles set link_status = 'active'
-    where id = p_child_id and family_id = prof.family_id
-      and role = 'child' and link_status = 'pending';
-  if not found then
+  if not exists (select 1 from public.profiles
+                 where id = p_child_id and role = 'child') then
     raise exception 'That link request is no longer waiting.';
   end if;
-  insert into public.child_state (child_id, balance) values (p_child_id, 0)
-    on conflict (child_id) do nothing;
-  return jsonb_build_object('ok', true);
+  return public.dada_confirm_member(p_child_id);
 end;
 $$;
 
--- Decline = delete the profile row only; the auth account remains and
--- would need the linking code again to re-apply (documented behavior).
 create or replace function public.dada_decline_child(p_child_id uuid)
 returns jsonb
 language plpgsql
@@ -537,18 +624,12 @@ volatile
 security definer
 set search_path = public
 as $$
-declare
-  prof public.profiles;
 begin
-  prof := public.dada_require_parent();
-  perform public.dada_family_lock(prof.family_id);
-  delete from public.profiles
-    where id = p_child_id and family_id = prof.family_id
-      and role = 'child' and link_status = 'pending';
-  if not found then
+  if not exists (select 1 from public.profiles
+                 where id = p_child_id and role = 'child') then
     raise exception 'That link request is no longer waiting.';
   end if;
-  return jsonb_build_object('ok', true);
+  return public.dada_decline_member(p_child_id);
 end;
 $$;
 
@@ -663,6 +744,39 @@ begin
       where family_id = prof.family_id;
   end if;
   delete from auth.users where id = p_child_id;  -- cascades profile + child rows
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+-- Family ADMIN removes a co-parent account entirely — e.g. a stranger
+-- who joined through a leaked linking code and was accepted by mistake.
+-- Deletes the auth.users row (cascades the profile), so they cannot sign
+-- back in or re-apply without the code AND a fresh admin yes. The admin
+-- cannot be removed this way, and co-parents cannot remove each other.
+-- (Client then offers to rotate the linking code, which they knew.)
+create or replace function public.dada_remove_coparent(p_member_id uuid)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  prof public.profiles;
+  target public.profiles;
+begin
+  prof := public.dada_require_admin();
+  if p_member_id = prof.id then
+    raise exception 'You cannot remove your own admin account here.';
+  end if;
+  perform public.dada_family_lock(prof.family_id);
+  select * into target from public.profiles
+    where id = p_member_id and family_id = prof.family_id and role = 'coparent'
+    for update;
+  if not found then
+    raise exception 'That co-parent is not linked to your family.';
+  end if;
+  delete from auth.users where id = p_member_id;  -- cascades profile
   return jsonb_build_object('ok', true);
 end;
 $$;
@@ -1561,8 +1675,12 @@ create policy "families_select_parent" on public.families
   for select to authenticated
   using (public.dada_is_parent() and id = public.dada_my_family_id());
 
--- Own profile always (pending child sees their waiting state);
--- grown-ups see the whole family (link requests, children list).
+-- Own profile always (pending child/co-parent sees their waiting state
+-- and nothing else: dada_is_parent()/dada_my_family_id() require
+-- link_status='active', so a pending co-parent gets no family row, no
+-- member list, no catalog/vault/state — verified against every policy
+-- below, all of which gate on active membership);
+-- active grown-ups see the whole family (link requests, members list).
 -- Children never see other profiles, so phone numbers stay private.
 create policy "profiles_select_own_or_parent" on public.profiles
   for select to authenticated
@@ -1652,6 +1770,7 @@ revoke execute on function
   public.dada_unique_linking_code(int),
   public.dada_my_profile(boolean),
   public.dada_require_parent(),
+  public.dada_require_admin(),
   public.dada_require_family_child(uuid, uuid),
   public.dada_check_day(date),
   public.dada_family_lock(uuid),
@@ -1665,11 +1784,14 @@ revoke execute on function
   public.family_id_for_code(text),
   public.dada_create_family(text, text),
   public.dada_join_family(text, text, text, text, text),
+  public.dada_confirm_member(uuid),
+  public.dada_decline_member(uuid),
   public.dada_confirm_child(uuid),
   public.dada_decline_child(uuid),
   public.dada_rotate_linking_code(),
   public.dada_delete_my_account(),
   public.dada_delete_child_account(uuid),
+  public.dada_remove_coparent(uuid),
   public.dada_apply_interest(uuid, date),
   public.dada_move_savings(uuid, int, text),
   public.dada_earn(uuid, uuid, date),
@@ -1699,11 +1821,14 @@ grant execute on function
   public.is_family_child(uuid),
   public.dada_create_family(text, text),
   public.dada_join_family(text, text, text, text, text),
+  public.dada_confirm_member(uuid),
+  public.dada_decline_member(uuid),
   public.dada_confirm_child(uuid),
   public.dada_decline_child(uuid),
   public.dada_rotate_linking_code(),
   public.dada_delete_my_account(),
   public.dada_delete_child_account(uuid),
+  public.dada_remove_coparent(uuid),
   public.dada_apply_interest(uuid, date),
   public.dada_move_savings(uuid, int, text),
   public.dada_earn(uuid, uuid, date),
