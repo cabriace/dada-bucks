@@ -9,6 +9,12 @@
 --   * Row Level Security on every table, scoped to the user's own family,
 --   * realtime publication entries for spend_requests / child_state / profiles.
 --
+-- ⚠️ HARDENING: after running this file, also run
+-- migration-2026-12-10-accounts-security.sql (same SQL Editor). This
+-- base schema alone has the Dec 9 family-wide policies; the migration
+-- installs role-aware RLS + atomic RPC writes. See README "Security
+-- model".
+--
 -- Design notes:
 --   * All currency is 100% pretend. No real money lives here, ever.
 --   * A "family" is created by a Parent at sign-up and gets a short linking
