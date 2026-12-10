@@ -14,9 +14,16 @@
  *
  * Rules enforced here (from the product spec — non-negotiable):
  *   - 100% fake virtual currency. No real money, no banking vocabulary.
- *   - Vault hard cap: 1000 Dada Bucks per family. Earning pays a child FROM
- *     the family vault; approved spending returns Bucks TO the vault, so
- *     vault + (sum of child balances) always totals 1000.
+ *   - Vault cap: 1000 Dada Bucks per family to start; a parent can change
+ *     it in Settings (never below the Bucks already in circulation).
+ *     Earning pays a child FROM the family vault; approved spending
+ *     returns Bucks TO the vault, so vault + (sum of child balances and
+ *     savings) always totals the family's cap.
+ *   - Savings (added at Cesar's request, Dec 2026): a child can move
+ *     Bucks into Savings. Every full 100 DB saved earns 1 DB per day of
+ *     "interest", paid from the vault and credited into Savings (so it
+ *     compounds) — 100 saved → +1/day, 200 → +2/day, 300 → +3/day…
+ *     Interest is applied lazily by applyInterest() on snapshot load.
  *   - Tasks have a daily max; progress is keyed by calendar date and resets
  *     on a new day (strikes reset too) — via task_progress.day /
  *     daily_state.day rows.
@@ -44,9 +51,23 @@
   'use strict';
 
   /* ------------------------------------------------------------ constants */
-  var VAULT_CAP = 1000;
+  var VAULT_CAP = 1000; // default family supply; editable per family (family_state.vault_cap)
   var MAX_STRIKES = 3;
   var SAVING_GOAL = 100; // friendly progress-meter target on the kid page
+  var INTEREST_LABEL = 'Savings interest 🌱';
+  // Avatar choices offered at sign-up and in the profile editors.
+  var AVATARS = ['👸', '🦸', '🦄', '🐶', '🐱', '🦊', '🐼', '🐯', '🦁', '🐸', '🚀', '🌟', '🧒', '👧', '👦', '🎨'];
+
+  /** Daily interest for a savings balance: 1 DB per full 100 DB saved. */
+  function savingsRate(savings) { return Math.floor((savings || 0) / 100); }
+
+  /** Whole days from one YYYY-MM-DD key to another (b - a). */
+  function dayDiff(a, b) {
+    var pa = a.split('-'), pb = b.split('-');
+    var da = Date.UTC(+pa[0], +pa[1] - 1, +pa[2]);
+    var db = Date.UTC(+pb[0], +pb[1] - 1, +pb[2]);
+    return Math.round((db - da) / 86400000);
+  }
 
   var cfg = window.DADA_CONFIG || {};
   var sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY);
@@ -161,7 +182,7 @@
   // family. Runs right after the founding parent's profile exists (RLS
   // resolves current_family_id() from that profile).
   async function seedFamily(fid) {
-    var vs = await sb.from('family_state').insert({ family_id: fid, vault: VAULT_CAP });
+    var vs = await sb.from('family_state').insert({ family_id: fid, vault: VAULT_CAP, vault_cap: VAULT_CAP });
     if (vs.error) return fail(errMsg(vs.error, 'Could not set up the vault.'));
 
     var taskRows = seedTasks().map(function (t, i) {
@@ -308,16 +329,35 @@
   }
 
   /* --------------------------------------------------- low-level readers */
+  // False until a child_state row is seen WITH the savings column — i.e.
+  // until the 2026-12-09 migration has been run. Savings moves check this
+  // so the app degrades gracefully in the gap between deploy and migration.
+  var savingsSchemaReady = false;
+
   async function fetchChildState(childId) {
     var res = await sb.from('child_state').select('*').eq('child_id', childId).maybeSingle();
     if (res.error) throw new Error(res.error.message);
-    return res.data || { child_id: childId, balance: 0 };
+    var row = res.data || { child_id: childId, balance: 0 };
+    if ('savings' in row) savingsSchemaReady = true;
+    return {
+      child_id: row.child_id || childId,
+      balance: row.balance || 0,
+      savings: row.savings || 0,
+      interestThrough: row.interest_through || null
+    };
+  }
+
+  /** Patch a child's state row (balance / savings / interest_through). */
+  async function saveChildState(childId, patch) {
+    var res = await sb.from('child_state').update(patch).eq('child_id', childId);
+    if (res.error) throw new Error(res.error.message);
   }
 
   async function fetchFamilyState(fid) {
     var res = await sb.from('family_state').select('*').eq('family_id', fid).maybeSingle();
     if (res.error) throw new Error(res.error.message);
-    return res.data || { family_id: fid, vault: VAULT_CAP };
+    var row = res.data || { family_id: fid, vault: VAULT_CAP };
+    return { family_id: row.family_id || fid, vault: row.vault, vaultCap: row.vault_cap || VAULT_CAP };
   }
 
   async function fetchDaily(childId, day) {
@@ -406,6 +446,94 @@
     };
   }
 
+  /* -------------------------------------------------------------- SAVINGS */
+  /**
+   * Credit any daily interest a child's Savings has earned since the
+   * last check. Runs lazily at the top of loadSnapshot() — no cron or
+   * server job needed: whenever either page loads, savings catch up.
+   *
+   * Rules (Cesar's design): every full 100 DB in Savings earns 1 DB per
+   * day, paid FROM the vault INTO Savings, so it compounds — each day's
+   * rate is computed on the balance including yesterday's interest.
+   * The first time a child is seen, interest_through is set to today as
+   * a baseline (no retroactive credit). If the vault runs dry mid-way,
+   * only what the vault can pay is credited. One aggregated transaction
+   * is recorded per catch-up. Any failure (e.g. the migration hasn't run
+   * yet) is swallowed — interest simply tries again on the next load.
+   */
+  async function applyInterest(childId) {
+    var fid = familyId();
+    if (!fid) return;
+    try {
+      var cs = await fetchChildState(childId);
+      var today = todayKey();
+      if (!cs.interestThrough) {
+        if (savingsSchemaReady) {
+          await saveChildState(childId, { interest_through: today });
+        }
+        return;
+      }
+      var days = Math.min(dayDiff(cs.interestThrough, today), 366);
+      if (days <= 0) return;
+
+      var famState = await fetchFamilyState(fid);
+      var savings = cs.savings;
+      var vault = famState.vault;
+      var totalPaid = 0;
+      for (var i = 0; i < days; i++) {
+        var pay = Math.min(savingsRate(savings), vault);
+        if (pay <= 0) break;
+        savings += pay;
+        vault -= pay;
+        totalPaid += pay;
+      }
+      await saveChildState(childId, { savings: savings, interest_through: today });
+      if (totalPaid > 0) {
+        await setVault(fid, vault);
+        await addTransaction(fid, childId, INTEREST_LABEL, totalPaid);
+      }
+    } catch (e) { /* savings not ready yet — retry next load */ }
+  }
+
+  /**
+   * Move Bucks between a child's spendable balance and their Savings.
+   * direction 'in' = balance → savings, 'out' = savings → balance.
+   * Blocked while a spend request is pending (the balance is spoken
+   * for). Records a transaction either way.
+   */
+  async function moveSavings(childId, amount, direction) {
+    var fid = familyId();
+    amount = Math.floor(Number(amount) || 0);
+    if (!savingsSchemaReady) {
+      return fail('Savings is still being set up — try again in a minute!');
+    }
+    if (!amount || amount <= 0) return fail('Pick how many Bucks first!');
+    if (ctx && ctx.profile && ctx.profile.role === 'child' && childId !== ctx.profile.id) {
+      return fail('You can only move your own Bucks.');
+    }
+    var pending = await fetchPendingRequest(childId);
+    if (pending) return fail('Wait until a grown-up answers your spend request first!');
+
+    var cs = await fetchChildState(childId);
+    if (direction === 'in') {
+      if (amount > cs.balance) return fail('You only have ' + cs.balance + ' Bucks to save.');
+      await saveChildState(childId, {
+        balance: cs.balance - amount,
+        savings: cs.savings + amount,
+        interest_through: cs.interestThrough || todayKey()
+      });
+      await addTransaction(fid, childId, 'Put into savings 🐷', -amount);
+    } else {
+      if (amount > cs.savings) return fail('You only have ' + cs.savings + ' Bucks in savings.');
+      await saveChildState(childId, {
+        balance: cs.balance + amount,
+        savings: cs.savings - amount
+      });
+      await addTransaction(fid, childId, 'Took out of savings 🐷', amount);
+    }
+    return { ok: true };
+  }
+
   /* ------------------------------------------------------------- snapshot */
   /**
    * Build the render-ready snapshot for one child — deliberately the SAME
@@ -418,6 +546,9 @@
   async function loadSnapshot(childId) {
     var fid = familyId();
     var day = todayKey();
+
+    // Savings interest catches up first, so every number below is fresh.
+    await applyInterest(childId);
 
     var childProfile = null;
     (ctx.children || []).forEach(function (c) { if (c.id === childId) childProfile = c; });
@@ -436,20 +567,30 @@
       fetchDaily(childId, day),
       fetchPendingRequest(childId),
       sb.from('transactions').select('*').eq('child_id', childId)
-        .order('created_at', { ascending: false }).limit(50)
+        .order('created_at', { ascending: false }).limit(50),
+      sb.from('transactions').select('amount').eq('child_id', childId)
+        .eq('label', INTEREST_LABEL)
     ]);
     var famState = results[0], childState = results[1], tasks = results[2],
         items = results[3], progRes = results[4], daily = results[5],
-        pending = results[6], txRes = results[7];
+        pending = results[6], txRes = results[7], interestRes = results[8];
     if (progRes.error) throw new Error(progRes.error.message);
     if (txRes.error) throw new Error(txRes.error.message);
+    var interestEarned = (!interestRes.error && interestRes.data)
+      ? interestRes.data.reduce(function (sum, r) { return sum + (r.amount || 0); }, 0)
+      : 0;
 
     var counts = {};
     (progRes.data || []).forEach(function (row) { counts[row.task_id] = row.count; });
 
     return {
       vault: famState.vault,
+      vaultCap: famState.vaultCap,
       childBalance: childState.balance,
+      savings: childState.savings,
+      savingsRate: savingsRate(childState.savings),
+      interestEarned: interestEarned,
+      savingsReady: savingsSchemaReady,
       child: {
         id: childId,
         name: (childProfile && childProfile.display_name) || 'Kid',
@@ -822,14 +963,74 @@
     return { ok: true };
   }
 
+  /* ------------------------------------------------------------- profiles */
+  /**
+   * Edit the signed-in user's own profile: display name, phone
+   * (grown-ups), avatar. Only the provided fields change. Keeps the
+   * cached context in step so headers and lists update immediately.
+   */
+  async function updateMyProfile(patch) {
+    if (!ctx || !ctx.user) return fail('You are signed out.');
+    var update = {};
+    if (patch.displayName != null && String(patch.displayName).trim()) {
+      update.display_name = String(patch.displayName).trim().slice(0, 60);
+    }
+    if (patch.phone !== undefined) {
+      update.phone = String(patch.phone || '').trim().slice(0, 30) || null;
+    }
+    if (patch.avatar != null && String(patch.avatar).trim()) {
+      update.avatar = String(patch.avatar).trim();
+    }
+    if (!Object.keys(update).length) return fail('Nothing to save.');
+    var res = await sb.from('profiles').update(update).eq('id', ctx.user.id);
+    if (res.error) return fail(res.error.message);
+    if (ctx.profile) Object.assign(ctx.profile, update);
+    (ctx.children || []).forEach(function (c) {
+      if (c.id === ctx.user.id) Object.assign(c, update);
+    });
+    return { ok: true };
+  }
+
+  /* ------------------------------------------------------------ vault cap */
+  /**
+   * Parent-only: change the family's total supply of Bucks. Raising the
+   * cap mints the difference into the vault; lowering it is only allowed
+   * down to the Bucks already out there (vault + every child's balance
+   * and savings), and the excess comes out of the vault.
+   */
+  async function setVaultCap(newCap) {
+    if (!ctx || !ctx.profile || ctx.profile.role === 'child') {
+      return fail('Only a grown-up can change the vault max.');
+    }
+    newCap = Math.floor(Number(newCap) || 0);
+    if (!newCap || newCap < 1) return fail('The vault max needs to be at least 1 DB.');
+    var fid = familyId();
+    var famState = await fetchFamilyState(fid);
+    var outThere = famState.vault;
+    for (var i = 0; i < (ctx.children || []).length; i++) {
+      var cs = await fetchChildState(ctx.children[i].id);
+      outThere += cs.balance + cs.savings;
+    }
+    if (newCap < outThere) {
+      return fail('There are already ' + outThere + ' Bucks out there — the max can’t be lower than that.');
+    }
+    var newVault = famState.vault + (newCap - outThere);
+    var res = await sb.from('family_state')
+      .update({ vault: newVault, vault_cap: newCap }).eq('family_id', fid);
+    if (res.error) return fail(res.error.message);
+    return { ok: true, vault: newVault, cap: newCap };
+  }
+
   /* ------------------------------------------------------------- utilities */
   /**
-   * Settings "start over" for the economy: vault back to full, every
-   * child's stash to 0, and requests / progress / strikes / history
-   * cleared. Tasks, treats and profiles are kept.
+   * Settings "start over" for the economy: vault back to full (the
+   * family's cap), every child's stash AND savings to 0, and requests /
+   * progress / strikes / history cleared. Tasks, treats and profiles
+   * are kept.
    */
   async function resetEconomy() {
     var fid = familyId();
+    var famState = await fetchFamilyState(fid);
     await sb.from('spend_requests').delete().eq('family_id', fid); // lines cascade
     await sb.from('transactions').delete().eq('family_id', fid);
     for (var i = 0; i < (ctx.children || []).length; i++) {
@@ -837,8 +1038,9 @@
       await sb.from('task_progress').delete().eq('child_id', childId);
       await sb.from('daily_state').delete().eq('child_id', childId);
       await setBalance(childId, 0);
+      try { await saveChildState(childId, { savings: 0, interest_through: null }); } catch (e) {}
     }
-    await setVault(fid, VAULT_CAP);
+    await setVault(fid, famState.vaultCap);
     return { ok: true };
   }
 
@@ -886,6 +1088,9 @@
     VAULT_CAP: VAULT_CAP,
     MAX_STRIKES: MAX_STRIKES,
     SAVING_GOAL: SAVING_GOAL,
+    AVATARS: AVATARS,
+    INTEREST_LABEL: INTEREST_LABEL,
+    savingsRate: savingsRate,
     todayKey: todayKey,
     sb: sb,
 
@@ -905,6 +1110,10 @@
 
     // economy
     loadSnapshot: loadSnapshot,
+    moveToSavings: function (childId, amount) { return moveSavings(childId, amount, 'in'); },
+    moveFromSavings: function (childId, amount) { return moveSavings(childId, amount, 'out'); },
+    updateMyProfile: updateMyProfile,
+    setVaultCap: setVaultCap,
     earn: earn,
     unearn: unearn,
     addStrike: addStrike,
