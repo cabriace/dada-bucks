@@ -28,6 +28,7 @@
   var cart = {}; // { itemId: qty } — in-memory only until checkout
   var saveAmt = 10; // stepper amount on the Savings tab
   var meAvatar = null; // avatar chosen in the Me-tab profile editor
+  var txExpanded = false; // My history: recent 5, expandable
 
   var CTX = null;   // Store context (the signed-in child)
   var S = null;     // snapshot for this child (Store.loadSnapshot)
@@ -54,6 +55,50 @@
     root.innerHTML = '<div class="toast animate-pop">' + esc(msg) + '</div>';
     clearTimeout(toast._t);
     toast._t = setTimeout(function () { root.innerHTML = ''; }, 2800);
+  }
+
+  function txRowHtml(t) {
+    var plus = t.amount >= 0;
+    return '<div class="tx-row">' +
+      '<div class="tx-label">' + esc(t.label) + '<div class="tx-when">' + fmtTime(t.ts) + '</div></div>' +
+      '<div class="tx-amt ' + (plus ? 'plus' : 'minus') + '">' + (plus ? '+' : '−') + Math.abs(t.amount) + ' DB</div>' +
+      '</div>';
+  }
+
+  // Recent 5 by default so My history stays short; expand/collapse
+  // reveals the rest (snapshot carries the latest 50). Toggle is
+  // DOM-only so unsaved profile edits above are not wiped.
+  function txListHtml(transactions) {
+    if (!transactions.length) {
+      return '<p class="muted">Nothing yet — do a great job and watch this fill up! ⭐</p>';
+    }
+    var recent = transactions.slice(0, 5);
+    var rest = transactions.slice(5);
+    var html = '<div class="tx-list">' + recent.map(txRowHtml).join('') + '</div>';
+    if (rest.length) {
+      html += '<div class="tx-list" id="tx-extra" style="margin-top:10px;' +
+          (txExpanded ? '' : ' display:none;') + '">' + rest.map(txRowHtml).join('') + '</div>' +
+        '<button class="btn" id="tx-toggle" aria-expanded="' + txExpanded + '" style="margin-top:12px; width:100%;">' +
+          (txExpanded
+            ? 'Show recent 5 only ⌃'
+            : 'Show all ' + transactions.length + ' transactions ⌄') +
+        '</button>';
+    }
+    return html;
+  }
+
+  function wireTxToggle(transactions) {
+    var btn = document.getElementById('tx-toggle');
+    if (!btn) return;
+    btn.addEventListener('click', function () {
+      txExpanded = !txExpanded;
+      var extra = document.getElementById('tx-extra');
+      if (extra) extra.style.display = txExpanded ? '' : 'none';
+      btn.setAttribute('aria-expanded', String(txExpanded));
+      btn.textContent = txExpanded
+        ? 'Show recent 5 only ⌃'
+        : 'Show all ' + transactions.length + ' transactions ⌄';
+    });
   }
 
   function cartTotal(s) {
@@ -371,15 +416,7 @@
 
   /* ----------------------------------------------------------------- ME */
   function renderMe(s) {
-    var tx = s.transactions.length
-      ? '<div class="tx-list">' + s.transactions.map(function (t) {
-          var plus = t.amount >= 0;
-          return '<div class="tx-row">' +
-            '<div class="tx-label">' + esc(t.label) + '<div class="tx-when">' + fmtTime(t.ts) + '</div></div>' +
-            '<div class="tx-amt ' + (plus ? 'plus' : 'minus') + '">' + (plus ? '+' : '−') + Math.abs(t.amount) + ' DB</div>' +
-            '</div>';
-        }).join('') + '</div>'
-      : '<p class="muted">Nothing yet — do a great job and watch this fill up! ⭐</p>';
+    var tx = txListHtml(s.transactions);
 
     var chosen = meAvatar || s.child.avatar;
     var avatarGrid = '<div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:8px;">' +
@@ -425,6 +462,7 @@
         '<div style="margin-top:12px;">' + tx + '</div>' +
       '</div>';
 
+    wireTxToggle(s.transactions);
     viewEl.querySelectorAll('[data-me-avatar]').forEach(function (btn) {
       btn.addEventListener('click', function () { meAvatar = btn.getAttribute('data-me-avatar'); render(); });
     });
