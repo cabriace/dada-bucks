@@ -35,6 +35,7 @@
   var REMOVE_TARGET = null; // {id, name, kind:'child'|'coparent'} being removed
   var refreshing = false;
   var myAvatar = null;   // avatar chosen in the Settings profile editor
+  var txExpanded = false; // transaction history: recent 5, expandable
 
   var tabsEl = document.getElementById('tabs');
   var viewEl = document.getElementById('view');
@@ -70,15 +71,46 @@
     return html + '</div>';
   }
 
+  function txRowHtml(tx) {
+    var plus = tx.amount >= 0;
+    return '<div class="tx-row">' +
+      '<div class="tx-label">' + esc(tx.label) + '<div class="tx-when">' + fmtTime(tx.ts) + '</div></div>' +
+      '<div class="tx-amt ' + (plus ? 'plus' : 'minus') + '">' + (plus ? '+' : '−') + Math.abs(tx.amount) + ' DB</div>' +
+      '</div>';
+  }
+
+  // Recent 5 by default so Settings stays short; expand/collapse reveals
+  // the rest (snapshot carries the latest 50). Toggle is DOM-only so
+  // unsaved edits elsewhere in Settings are not wiped by a re-render.
   function txListHtml(transactions) {
     if (!transactions.length) return '<p class="muted">No transactions yet.</p>';
-    return '<div class="tx-list">' + transactions.map(function (tx) {
-      var plus = tx.amount >= 0;
-      return '<div class="tx-row">' +
-        '<div class="tx-label">' + esc(tx.label) + '<div class="tx-when">' + fmtTime(tx.ts) + '</div></div>' +
-        '<div class="tx-amt ' + (plus ? 'plus' : 'minus') + '">' + (plus ? '+' : '−') + Math.abs(tx.amount) + ' DB</div>' +
-        '</div>';
-    }).join('') + '</div>';
+    var recent = transactions.slice(0, 5);
+    var rest = transactions.slice(5);
+    var html = '<div class="tx-list">' + recent.map(txRowHtml).join('') + '</div>';
+    if (rest.length) {
+      html += '<div class="tx-list" id="tx-extra" style="margin-top:10px;' +
+          (txExpanded ? '' : ' display:none;') + '">' + rest.map(txRowHtml).join('') + '</div>' +
+        '<button class="btn" id="tx-toggle" aria-expanded="' + txExpanded + '" style="margin-top:12px; width:100%;">' +
+          (txExpanded
+            ? 'Show recent 5 only ⌃'
+            : 'Show all ' + transactions.length + ' transactions ⌄') +
+        '</button>';
+    }
+    return html;
+  }
+
+  function wireTxToggle() {
+    var btn = document.getElementById('tx-toggle');
+    if (!btn || !S) return;
+    btn.addEventListener('click', function () {
+      txExpanded = !txExpanded;
+      var extra = document.getElementById('tx-extra');
+      if (extra) extra.style.display = txExpanded ? '' : 'none';
+      btn.setAttribute('aria-expanded', String(txExpanded));
+      btn.textContent = txExpanded
+        ? 'Show recent 5 only ⌃'
+        : 'Show all ' + S.transactions.length + ' transactions ⌄';
+    });
   }
 
   /* --------------------------------------------------------------- refresh */
@@ -122,6 +154,7 @@
         '</select>' +
       '</div>';
     document.getElementById('child-select').addEventListener('change', function (ev) {
+      txExpanded = false;
       Store.setCurrentChild(ev.target.value);
       refresh();
     });
@@ -605,6 +638,7 @@
     wireLinkButtons();
     wireProfileCard();
     wireFamilyCards();
+    wireTxToggle();
 
     document.getElementById('vc-save').addEventListener('click', async function () {
       var r = await Store.setVaultCap(document.getElementById('vc-cap').value);
