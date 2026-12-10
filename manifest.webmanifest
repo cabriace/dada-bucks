@@ -1,0 +1,17 @@
+{
+  "name": "Dada Bucks",
+  "short_name": "Dada Bucks",
+  "description": "Kids earn pretend Dada Bucks for chores and routines, spend them on treats with a grown-up's approval, and learn to save. 100% pretend currency — no real money, no banks, no cards.",
+  "id": ".",
+  "start_url": ".",
+  "scope": ".",
+  "display": "standalone",
+  "orientation": "portrait",
+  "theme_color": "#7B5CFF",
+  "background_color": "#7B5CFF",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
