@@ -179,24 +179,46 @@
     var toNext = 100 - (s.savings % 100);
     var pct = s.savings === 0 ? 0 : (s.savings % 100);
 
-    // The growth ladder: 100 → 1/day, 200 → 2/day … with "you are here".
+    // Savings Achievements: 100 → 1/day, 200 → 2/day … Reached ones are
+    // checked off (green, struck through, "Completed!") so finishing one
+    // feels like an accomplishment; the next one is highlighted as the
+    // goal with how many Bucks are left to reach it.
+    var completedCount = Math.min(5, Math.floor(s.savings / 100));
     var ladder = '';
     for (var tier = 1; tier <= 5; tier++) {
-      var isHere = s.savingsRate === tier || (tier === 5 && s.savingsRate > 5);
+      var isHere = s.savingsRate === tier;
       var reached = s.savings >= tier * 100;
-      ladder += '<div class="chip" style="' + (isHere ? 'background:#FFD200;' : '') + '">' +
-        '<span style="font-size:24px;">' + (reached ? '🌟' : '⭐') + '</span>' +
-        '<div style="flex:1;"><strong>Save ' + (tier * 100) + ' DB</strong>' +
+      var isNext = !reached && tier === s.savingsRate + 1;
+      ladder += '<div class="chip" style="' +
+          (reached ? 'background:#B8FFC9;' : isNext ? 'background:#FFD200;' : 'opacity:0.75;') + '">' +
+        '<span style="font-size:26px;">' + (reached ? '✅' : isNext ? '🎯' : '⭐') + '</span>' +
+        '<div style="flex:1;"><strong' +
+          (reached ? ' style="text-decoration:line-through; text-decoration-thickness:3px; text-decoration-color:#16a34a;"' : '') +
+          '>Save ' + (tier * 100) + ' DB</strong>' +
         '<div class="task-meta">earn ' + tier + ' extra Buck' + (tier > 1 ? 's' : '') + ' every day</div></div>' +
-        (isHere ? '<strong>You’re here! 🎉</strong>' : reached ? '<strong>Done! ✅</strong>' : '') +
+        (reached
+          ? '<strong style="color:#15803d;">Completed!' + (isHere ? ' You’re here! 🎉' : ' 🌟') + '</strong>'
+          : isNext
+            ? '<strong>' + toNext + ' DB to go!</strong>'
+            : '<span aria-hidden="true">🔒</span>') +
       '</div>';
     }
     if (s.savingsRate > 5) {
-      ladder += '<div class="chip" style="background:#FFD200;"><span style="font-size:24px;">🚀</span>' +
-        '<div style="flex:1;"><strong>Save ' + s.savings + ' DB</strong>' +
+      ladder += '<div class="chip" style="background:#B8FFC9;"><span style="font-size:26px;">🚀</span>' +
+        '<div style="flex:1;"><strong style="text-decoration:line-through; text-decoration-thickness:3px; text-decoration-color:#16a34a;">Save ' + s.savings + ' DB</strong>' +
         '<div class="task-meta">earning ' + s.savingsRate + ' extra Bucks every day — it keeps going up every 100!</div></div>' +
-        '<strong>You’re here! 🎉</strong></div>';
+        '<strong style="color:#15803d;">Completed! You’re here! 🎉</strong></div>';
     }
+    var achievements =
+      '<div class="card" style="margin-top:16px;">' +
+        '<div class="card-title">🏆 Savings Achievements</div>' +
+        '<p class="muted" style="margin:6px 0 0;">' +
+          (completedCount >= 5
+            ? 'You completed them all — amazing saving! 🎉'
+            : completedCount + ' of 5 completed. Finish one and it gets checked off! ✅') +
+        '</p>' +
+        '<div class="stack" style="gap:10px; margin-top:14px;">' + ladder + '</div>' +
+      '</div>';
 
     var mover = s.pendingRequest
       ? '<div class="card card-pink" style="margin-top:16px; text-align:center;">' +
@@ -205,16 +227,16 @@
           '<p class="muted">Your Bucks are waiting on a grown-up’s answer to your spend request. You can move Bucks again after that.</p>' +
         '</div>'
       : '<div class="card" style="margin-top:16px;">' +
-          '<div class="card-title">Move my Bucks 🔀</div>' +
-          '<p class="muted">Pick how many, then choose where they go.</p>' +
+          '<div class="card-title">Deposit or Withdraw 🔀</div>' +
+          '<p class="muted">Pick how many Bucks, then deposit them into savings or withdraw them back to your spend Bucks.</p>' +
           '<div style="display:flex; align-items:center; justify-content:center; gap:14px; margin:14px 0;">' +
             '<button class="stepper-btn minus" id="amt-dec" ' + (saveAmt <= 5 ? 'disabled' : '') + ' aria-label="Less">−</button>' +
             '<span class="big-number" style="font-size:40px; min-width:110px; text-align:center;">' + saveAmt + ' DB</span>' +
             '<button class="stepper-btn" id="amt-inc" aria-label="More">+</button>' +
           '</div>' +
           '<div style="display:flex; gap:10px; flex-wrap:wrap;">' +
-            '<button class="btn btn-primary btn-big" id="btn-save-in" style="flex:1;" ' + (s.childBalance <= 0 ? 'disabled' : '') + '>Put into savings 🐷</button>' +
-            '<button class="btn btn-big" id="btn-save-out" style="flex:1;" ' + (s.savings <= 0 ? 'disabled' : '') + '>Take out 💸</button>' +
+            '<button class="btn btn-primary btn-big" id="btn-save-in" style="flex:1;" ' + (s.childBalance <= 0 ? 'disabled' : '') + '>Deposit 🐷</button>' +
+            '<button class="btn btn-big" id="btn-save-out" style="flex:1;" ' + (s.savings <= 0 ? 'disabled' : '') + '>Withdraw 💸</button>' +
           '</div>' +
         '</div>';
 
@@ -244,8 +266,8 @@
           ? '<p style="font-weight:800; margin:12px 0 0;">🎉 Your savings have earned you ' + s.interestEarned + ' DB so far — free Bucks, just for being patient!</p>'
           : '') +
       '</div>' +
-      '<div class="stack" style="gap:10px; margin-top:16px;">' + ladder + '</div>' +
-      mover;
+      mover +
+      achievements;
 
     if (!s.pendingRequest) {
       var dec = document.getElementById('amt-dec');
@@ -257,13 +279,13 @@
       if (inBtn) inBtn.addEventListener('click', async function () {
         var r = await Store.moveToSavings(CTX.profile.id, saveAmt);
         if (!r.ok) { toast(r.reason); return; }
-        toast('Saved! Your piggy bank is growing 🐷');
+        toast('Deposited! Your piggy bank is growing 🐷');
         refresh();
       });
       if (outBtn) outBtn.addEventListener('click', async function () {
         var r = await Store.moveFromSavings(CTX.profile.id, saveAmt);
         if (!r.ok) { toast(r.reason); return; }
-        toast('Moved back to your spend Bucks 💸');
+        toast('Withdrawn to your spend Bucks 💸');
         refresh();
       });
     }
