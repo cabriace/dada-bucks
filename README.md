@@ -16,12 +16,26 @@ kid on their iPad see the same live numbers.
 
 ## One-time setup
 
-### 1. Apply the database schema
+### 1. Apply the database schema, then the security migration
 
 In the Supabase dashboard: **SQL Editor → New query**, paste the whole of
 [`supabase/schema.sql`](supabase/schema.sql), and **Run**. That creates all
 tables, the linking-code helpers, Row Level Security policies (every row
 scoped to the signed-in user's own family), and the realtime publication.
+
+Then run [`supabase/migration-2026-12-10-accounts-security.sql`](supabase/migration-2026-12-10-accounts-security.sql)
+the same way (paste whole file → **Run**; success = "Success. No rows
+returned"). That installs the hardened model described under
+[Security model](#security-model): role-aware RLS, atomic RPCs for every
+economy/account write, 8-character linking codes for new families
+(existing 6-character codes keep working), join-attempt throttling,
+code rotation, and account-deletion RPCs. It runs in one transaction —
+if anything fails, nothing is applied. **Until it is run**, the client
+automatically falls back to the original direct-write paths (and the
+rotate-code / delete-account buttons say so plainly instead of faking
+success). After running it, hard-refresh the app on each device.
+(The older `migration-2026-12-09-savings.sql` is only for databases
+created before Savings existed; `schema.sql` already includes it.)
 
 ### 2. Turn OFF email confirmation
 
@@ -48,19 +62,23 @@ Supabase JS client loaded from CDN.
   # then visit http://localhost:8000
   ```
 
-- **Hosting (still to do):** push this folder to GitHub and enable
-  **GitHub Pages** — it's a fully static site, so it deploys as-is. The
-  Supabase backend works the same from any origin.
+- **Hosting:** live on **GitHub Pages** at
+  https://cabriace.github.io/dada-bucks/ (fully static; the Supabase
+  backend works the same from any origin).
 
 ## Accounts & onboarding (how linking works)
 
 | Step | What happens |
 |------|--------------|
-| **Parent sign-up** | Email + password (+ optional phone, notifications only). Creates a **family**, generates its **linking code**, seeds the starter tasks/treats and a full 1000 DB vault. The code is shown BIG on the success screen — and lives in Settings afterwards. |
-| **Co-Parent sign-up** | Email + password + the family's linking code → joins that family as a grown-up, active immediately. |
-| **Child sign-up** | Name + avatar + email + password + the parent linking code → profile created in that family as **pending**. The child sees a "a grown-up needs to say yes" screen and cannot use the app yet. |
+| **Landing page** | Logged-out visitors see what Dada Bucks is, with **Sign in** and **Create account**. Signed-in users skip it entirely and land on their dashboard. Sign-out returns to the landing page. |
+| **Sign-in** | ONE email + password form for everyone (with a forgot-password link); the app routes by role: grown-ups → `parent.html`, confirmed kids → `kid.html`, pending kids → the waiting screen. |
+| **Parent sign-up** | Create account → "I'm a Parent" → name + email + password (8+ characters, typed twice) + optional phone. Creates a **family**, generates its **linking code** (8 characters for new families), seeds the starter tasks/treats and a full 1000 DB vault. The code is shown BIG on the success screen — and lives in Settings afterwards, where a grown-up can also rotate it (old code stops working immediately). |
+| **Co-Parent sign-up** | Name + email + password + the family's linking code → joins that family as a grown-up, active immediately. |
+| **Child sign-up** | Create account → "I'm a Child" → name + avatar + email + password (8+, typed twice) + the parent linking code → profile created in that family as **pending**. The child sees a "a grown-up needs to say yes" screen and cannot use the app yet. |
 | **Parent confirms** | Pending children appear in **Settings → Link requests** (and as a banner on Home). **Say yes** → profile becomes active + a child stash (0 DB) is created. **No** → the profile row is deleted. |
-| **Sign-in** | Email + password for everyone; the app routes by role: grown-ups → `parent.html`, confirmed kids → `kid.html`, pending kids → the waiting screen. |
+| **Forgot password** | Sign-in form → "Forgot password?" → reset link emailed → lands back on `index.html` to set a new password. The form always answers the same way, so it can't probe which emails have accounts. |
+| **Email change** | Settings → Account & security (grown-ups) / Me → My account (kids): current email shown, new email + confirmation link(s) by email; the address changes only once clicked. |
+| **Delete account** | Grown-up Settings → Account & security → Danger zone (password re-check + type DELETE). Refused while other family members are linked to a founding parent, or while kids would be left with no grown-up. A grown-up can also remove a child account (Settings → Linked children); the child's Bucks return to the vault. No delete button on the kid page. Both need the Dec 10 security migration. |
 
 Notes on declining: deleting the profile is the whole block. The child's
 Supabase *auth account* still exists (deleting it would need an admin
@@ -71,7 +89,7 @@ the linking code to re-apply — a grown-up still has to say yes.
 
 | Page          | Who it's for | What's in it |
 |---------------|--------------|--------------|
-| `index.html`  | Everyone     | Entry + onboarding: role selection ("I'm a Parent" / "I'm a Child"), sign-in, sign-up, linking-code + waiting success screens, finish-setup fallback |
+| `index.html`  | Everyone     | Landing page (logged-out) + entry/onboarding: single sign-in form, forgot-password + recovery, Create account → role question ("I'm a Parent" / "I'm a Child") → sign-up, linking-code + waiting success screens, finish-setup fallback. Signed-in users skip the landing page. |
 | `parent.html` | Grown-ups    | **Home** (vault + child stash + savings, today's earnings, strikes, pending requests, link-request banner) · **Earn** (task tracker with + / −) · **Requests** (approve / deny spends from any child) · **Settings** (family linking code, link requests, my-profile editor, vault max editor, manage tasks & treats, reset strikes, transaction history). A **Managing** dropdown at the top picks which child you're looking at (all children share the one family linking code). |
 | `kid.html`    | Kids only    | **💰 My Bucks** (giant balance + a savings card that taps through to…) · **🛒 Shop** (build a treat request) · **🐷 Savings** (savings balance, how interest grows, the 100→+1/day ladder, move Bucks in/out) · **😀 Me** (profile editor: name + avatar, balance, history) |
 
@@ -143,22 +161,85 @@ parent/coparent/child, display name, avatar, phone, link_status) ·
 
 ### Security model
 
-- Row Level Security is enabled on **every** table. Policies resolve the
-  signed-in user's family through a `current_family_id()` helper and only
-  ever expose that family's rows; anonymous users see nothing.
-- Two deliberate simplifications (fine for a family app, noted here so
-  they're a choice, not a surprise):
-  1. Within a family, any member's session can perform family actions —
-     RLS isolates *families*, it doesn't re-check "is this specific user
-     a parent" on every write. The grown-up/kid split is enforced by the
-     app's pages and routing.
-  2. Economy mutations are client-side read-modify-write sequences in
-     `store.js` rather than single Postgres transactions. If Dada Bucks
-     ever grows beyond one family per household, those methods are the
-     ones to move into RPC functions.
-- Linking codes are looked up through a `security definer` RPC that
-  returns only the family id — a joining user can't read the family table
-  itself.
+**Target state (after the Dec 10, 2026 migration is run):**
+
+- Row Level Security is enabled on **every** table and is **role-aware**:
+  a pending child can read only their own profile; an active child reads
+  only their own state/requests/history plus the family catalog and
+  vault; the linking code and the family profile list (including phone
+  numbers) are grown-up-only; anonymous users see nothing.
+- **All writes go through security-definer RPCs** (`dada_*` functions)
+  that check the caller's role server-side and run as single Postgres
+  transactions with row locks — earn/unearn/strikes/spend
+  create-approve-deny/savings/interest/catalog/vault-cap/reset,
+  family create/join, confirm/decline, code rotation, account deletion.
+  Spend-request prices always come from the catalog server-side, never
+  from the client. A partial unique index enforces one pending spend
+  request per child. Direct INSERT/UPDATE/DELETE on economy tables is
+  revoked from `authenticated`; profile edits are own-row-only with a
+  trigger forbidding role/family/link-status changes.
+- Linking codes are 8 characters for new families (existing 6-character
+  codes keep working), join attempts are throttled per account
+  (10 wrong tries/hour → 1-hour lock), and grown-ups can rotate the
+  code. The old client-callable code-lookup RPC is revoked so it can't
+  be used as a guessing oracle.
+- Passwords: 8+ characters for new sign-ups and password changes
+  (existing shorter passwords keep working until changed).
+- The Supabase JS CDN script is pinned to an exact version with an SRI
+  hash, and every page carries a Content-Security-Policy meta tag.
+
+**Before the migration is run** the client detects the missing RPCs and
+falls back to the original Dec 9 direct-write paths, so the family app
+keeps working — with the Dec 9 limits: RLS isolates families but does
+not re-check parent-vs-child on every write, and economy mutations are
+client-side read-modify-write. Running the migration is what closes
+those gaps; nothing else needs to change afterwards.
+
+**Decisions still open (flagged, not silently changed):**
+
+- *Email confirmation stays OFF* (no identity verification, per spec).
+  Turning it ON would prove email ownership — worth revisiting before a
+  public launch, since password reset then can't be abused with
+  someone else's address.
+- *Custom SMTP:* Supabase's built-in auth email sender is rate-limited
+  (2/hour) and only delivers to the project's own team addresses, so
+  password-reset / email-change mail won't reliably reach real users
+  until a custom SMTP provider is configured (free tiers exist; needs
+  an account + sending domain). The flows are built and waiting on it.
+  Also confirm in the dashboard that the site URL / redirect allow-list
+  includes `https://cabriace.github.io/dada-bucks/index.html`.
+- *Whole-family deletion:* a founding parent with linked members cannot
+  delete their account (by design, so kids are never stranded). Whether
+  to offer "delete the entire family" is a product decision.
+- *CAPTCHA (e.g. Cloudflare Turnstile, free)* on sign-up/sign-in/reset
+  before public launch, to blunt account-creation spam (which also
+  weakens per-account join throttling).
+- *Password minimum 8 for kids* is a usability/security trade-off to
+  confirm with real kid use.
+
+**Roadmap notes (Dec 10 direction):** website first for easy access
+everywhere; eventual publishable iOS app, one step at a time. Supabase
+Auth + RLS + RPCs carry over to native unchanged; account deletion
+(App Store requirement) is already in scope above. Before publishing:
+Sign in with Apple if social login is ever added, and a kids-privacy /
+parental-gate review. Settings will become a native-style hub
+(Profile · Account & Security · Family · Vault & Rules · Tasks ·
+Treats/Shop · History · About/Help) once Cesar's reference screenshot
+is brainstormed — the new account cards are already self-contained
+sections (`data-settings-section`) that can move into hub sub-pages
+unchanged. Kid "Me" stays simple: profile, email/password, history —
+no danger zone, no family controls.
+
+**Installable PWA (approved Dec 10, 2026):** `manifest.webmanifest` +
+coin icons (`icons/`, incl. maskable + apple-touch) make the site
+Add-to-Home-Screen installable, opening full-screen (standalone) with
+the purple theme. Deliberately NO service worker: iOS install doesn't
+need one, and skipping it avoids stale-version pinning — every open
+loads the freshest deploy. To install on iPhone/iPad Safari: open
+https://cabriace.github.io/dada-bucks/ → Share → Add to Home Screen →
+Add. Install from the page each person uses (Sophia from the kid view
+after sign-in, Cesar from the parent view); each device keeps its own
+signed-in session.
 
 ## What remains
 
@@ -170,6 +251,6 @@ parent/coparent/child, display name, avatar, phone, link_status) ·
   - **Strike fines:** a strike could carry a small fine/fee the child
     pays, as an additional consequence alongside the strike-3 forfeit.
 - Optional future polish: a PIN gate on the parent page, push
-  notifications to the optional phone number, email change (needs a
-  confirmation-email flow; password change is built — profile editors
-  on both pages).
+  notifications to the optional phone number. (Email change and
+  password reset flows are built; delivery needs custom SMTP — see
+  Security model decisions.)
