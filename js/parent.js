@@ -151,7 +151,7 @@
       '<div style="font-size:52px;">🧒</div>' +
       '<div class="card-title">No kids linked yet</div>' +
       '<p class="muted">Share your family linking code — <strong style="color:#1A1A2E;">' +
-      esc((CTX.family && CTX.family.linking_code) || '••••••') +
+      esc((CTX.family && CTX.family.linking_code) || '••••••••') +
       '</strong> — with your child. They sign up with it, you say yes in Settings, and their Bucks appear here.</p></div>';
   }
 
@@ -362,26 +362,30 @@
         }).join('')
       : '<p class="muted">No children waiting right now. When a child signs up with your linking code, they’ll appear here for your yes.</p>';
 
+    // Hub section: Family (linking code + rotate).
     var familyCard =
-      '<div class="card card-yellow">' +
+      '<div class="card card-yellow" data-settings-section="family">' +
         '<div class="card-title">Your family</div>' +
         '<div class="label" style="margin-top:10px;">Linking code — share it with your kids &amp; co-parents</div>' +
         '<div class="big-number" style="font-size:44px; letter-spacing:0.12em; margin-top:4px;">' +
-          esc((CTX.family && CTX.family.linking_code) || '••••••') + '</div>' +
+          esc((CTX.family && CTX.family.linking_code) || '••••••••') + '</div>' +
         '<p class="muted" style="margin:8px 0 0;">Signed in as ' + esc(CTX.profile.display_name || '') +
           ' (' + (CTX.profile.role === 'coparent' ? 'Co-Parent' : 'Parent') + ').</p>' +
+        '<button class="btn" id="btn-rotate-code" style="margin-top:12px;">Make a new linking code</button>' +
+        '<p class="muted" style="margin:8px 0 0;">Use this if the code was shared too widely. The old code stops working right away; everyone already linked stays linked.</p>' +
       '</div>';
 
     var linksCard =
-      '<div class="card card-pink">' +
+      '<div class="card card-pink" data-settings-section="family">' +
         '<div class="card-title">Link requests</div>' +
         '<p class="muted">Children who signed up with your code wait here until you say yes.</p>' +
         '<div class="stack" style="gap:10px;">' + linkRows + '</div>' +
       '</div>';
 
     var chosenAvatar = myAvatar || CTX.profile.avatar || '🦸';
+    // Hub section: Profile (name / phone / avatar).
     var profileCard =
-      '<div class="card card-cyan">' +
+      '<div class="card card-cyan" data-settings-section="profile">' +
         '<div class="card-title">My profile</div>' +
         '<label class="field" style="margin-top:12px;"><span class="label">My name</span>' +
           '<input class="input" id="pf-name" value="' + esc(CTX.profile.display_name || '') + '" maxlength="60"></label>' +
@@ -394,21 +398,70 @@
               '" style="font-size:24px; padding:8px 12px;">' + a + '</button>';
           }).join('') + '</div>' +
         '<button class="btn btn-primary" id="pf-save" style="margin-top:14px;">Save my profile</button>' +
+      '</div>';
+
+    // Hub section: Account & Security (email, password, delete account).
+    var accountCard =
+      '<div class="card" data-settings-section="account-security">' +
+        '<div class="card-title">Account &amp; security 🔑</div>' +
+        '<div class="label" style="margin-top:12px;">Email</div>' +
+        '<p style="font-weight:800; margin:4px 0 0;">' + esc((CTX.user && CTX.user.email) || '') + '</p>' +
+        '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:10px;">' +
+          '<input class="input" id="pf-email" type="email" placeholder="New email address" autocomplete="email" style="flex:1; min-width:200px;">' +
+          '<button class="btn" id="pf-email-save">Change email</button>' +
+        '</div>' +
+        '<p class="muted" style="margin:8px 0 0;">We’ll email confirmation link(s) — the address only changes once they are clicked.</p>' +
         '<div class="label" style="margin-top:18px;">Change my password</div>' +
         '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:8px;">' +
-          '<input class="input" id="pf-pass1" type="password" placeholder="New password (6+ characters)" autocomplete="new-password" style="flex:1; min-width:170px;">' +
+          '<input class="input" id="pf-pass1" type="password" placeholder="New password (' + Store.PASSWORD_MIN + '+ characters)" autocomplete="new-password" style="flex:1; min-width:170px;">' +
           '<input class="input" id="pf-pass2" type="password" placeholder="Type it again" autocomplete="new-password" style="flex:1; min-width:170px;">' +
         '</div>' +
         '<button class="btn" id="pf-pass-save" style="margin-top:10px;">Change password</button>' +
-        '<p class="muted" style="margin:8px 0 0;">Takes effect right away — use the new password next time you sign in, on every device.</p>' +
+        '<p class="muted" style="margin:8px 0 0;">Takes effect right away — use the new password next time you sign in, on every device. Existing shorter passwords keep working until changed.</p>' +
+        '<div class="label" style="margin-top:22px; color:#dc2626;">Danger zone</div>' +
+        '<p class="muted" style="margin:6px 0 0;">Delete my account permanently. If other family members are still linked, this is refused so nobody gets stranded — remove them first.</p>' +
+        '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:10px;">' +
+          '<input class="input" id="pf-del-pass" type="password" placeholder="Your password" autocomplete="current-password" style="flex:1; min-width:160px;">' +
+          '<input class="input" id="pf-del-confirm" placeholder="Type DELETE" autocomplete="off" style="flex:1; min-width:130px;">' +
+        '</div>' +
+        '<button class="btn btn-danger" id="pf-delete-account" style="margin-top:10px;">Delete my account</button>' +
+      '</div>';
+
+    // Hub section: Family (linked children + remove a child account).
+    var childRows = CTX.children.length
+      ? CTX.children.map(function (c) {
+          return '<div class="chip"><span style="font-size:28px;">' + esc(c.avatar || '😀') + '</span>' +
+            '<div style="flex:1;"><strong>' + esc(c.display_name || 'Kid') + '</strong>' +
+            '<div class="task-meta">Linked child account</div></div></div>';
+        }).join('')
+      : '<p class="muted">No children linked yet.</p>';
+    var childrenCard =
+      '<div class="card" data-settings-section="family">' +
+        '<div class="card-title">Linked children</div>' +
+        '<div class="stack" style="gap:10px; margin-top:10px;">' + childRows + '</div>' +
+        (CTX.children.length
+          ? '<div class="label" style="margin-top:18px; color:#dc2626;">Remove a child account</div>' +
+            '<p class="muted" style="margin:6px 0 0;">Permanently deletes that child’s account. Their Bucks return to the vault.</p>' +
+            '<label class="field" style="margin-top:10px;"><span class="label">Child</span>' +
+              '<select class="input" id="rm-child">' +
+                CTX.children.map(function (c) {
+                  return '<option value="' + c.id + '">' + esc((c.avatar || '😀') + ' ' + (c.display_name || 'Kid')) + '</option>';
+                }).join('') + '</select></label>' +
+            '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:10px;">' +
+              '<input class="input" id="rm-pass" type="password" placeholder="Your password" autocomplete="current-password" style="flex:1; min-width:160px;">' +
+              '<input class="input" id="rm-confirm" placeholder="Type DELETE" autocomplete="off" style="flex:1; min-width:130px;">' +
+            '</div>' +
+            '<button class="btn btn-danger" id="btn-remove-child" style="margin-top:10px;">Remove child account</button>'
+          : '') +
       '</div>';
 
     if (!S) {
       viewEl.innerHTML =
         '<h2 class="section-title" style="color:#fff; margin-bottom:16px;">Settings ⚙️</h2>' +
-        '<div class="stack">' + familyCard + profileCard + linksCard + '</div>';
+        '<div class="stack">' + familyCard + linksCard + childrenCard + profileCard + accountCard + '</div>';
       wireLinkButtons();
       wireProfileCard();
+      wireFamilyCards();
       return;
     }
 
@@ -455,8 +508,10 @@
       '<div class="stack">' +
 
       familyCard +
-      profileCard +
       linksCard +
+      childrenCard +
+      profileCard +
+      accountCard +
       vaultCard +
 
       '<div class="card">' +
@@ -509,6 +564,7 @@
 
     wireLinkButtons();
     wireProfileCard();
+    wireFamilyCards();
 
     document.getElementById('vc-save').addEventListener('click', async function () {
       var r = await Store.setVaultCap(document.getElementById('vc-cap').value);
@@ -588,8 +644,8 @@
 
     document.getElementById('btn-reset-all').addEventListener('click', async function () {
       if (confirm('Reset the Bucks? The vault goes back to full, every child’s stash and savings go to 0, and history is cleared.')) {
-        await Store.resetEconomy();
-        toast('Fresh start! Vault is full again.');
+        var rr = await Store.resetEconomy();
+        toast(rr.ok ? 'Fresh start! Vault is full again.' : rr.reason);
         refresh();
       }
     });
@@ -621,6 +677,49 @@
       if (!r.ok) { toast(r.reason); return; }
       toast('Password changed! Use it next time you sign in. 🔑');
       render();
+    });
+    var emailSave = document.getElementById('pf-email-save');
+    if (emailSave) emailSave.addEventListener('click', async function () {
+      var r = await Store.changeEmail(document.getElementById('pf-email').value);
+      toast(r.ok
+        ? 'Check your email — click the confirmation link(s) to finish the change. 📧'
+        : r.reason);
+      if (r.ok) render();
+    });
+    var delBtn = document.getElementById('pf-delete-account');
+    if (delBtn) delBtn.addEventListener('click', async function () {
+      if (document.getElementById('pf-del-confirm').value.trim() !== 'DELETE') {
+        toast('Type DELETE to confirm.'); return;
+      }
+      if (!confirm('Delete your Dada Bucks account permanently? This cannot be undone.')) return;
+      var r = await Store.deleteMyAccount(document.getElementById('pf-del-pass').value);
+      if (!r.ok) { toast(r.reason); return; }
+      window.location.replace('index.html');
+    });
+  }
+
+  function wireFamilyCards() {
+    var rotate = document.getElementById('btn-rotate-code');
+    if (rotate) rotate.addEventListener('click', async function () {
+      if (!confirm('Make a new linking code? The old code will stop working right away.')) return;
+      var r = await Store.rotateLinkingCode();
+      if (!r.ok) { toast(r.reason); return; }
+      toast('New linking code: ' + r.code);
+      render();
+    });
+    var remove = document.getElementById('btn-remove-child');
+    if (remove) remove.addEventListener('click', async function () {
+      if (document.getElementById('rm-confirm').value.trim() !== 'DELETE') {
+        toast('Type DELETE to confirm.'); return;
+      }
+      var sel = document.getElementById('rm-child');
+      var name = sel.options[sel.selectedIndex].textContent;
+      if (!confirm('Remove ' + name + ' permanently? Their Bucks return to the vault.')) return;
+      var r = await Store.deleteChildAccount(sel.value, document.getElementById('rm-pass').value);
+      if (!r.ok) { toast(r.reason); return; }
+      CTX = await Store.loadContext();
+      toast('Child account removed.');
+      refresh();
     });
   }
 
