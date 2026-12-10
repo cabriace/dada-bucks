@@ -150,11 +150,14 @@
   // Returns { data } on success, { error } on a real RPC error, or
   // { missing: true } ONLY when the function does not exist yet
   // (security migration not run) — the sole fallback trigger.
-  function isMissingRpc(error) {
+  function isMissingRpc(error, name) {
     if (!error) return false;
-    if (error.code === 'PGRST202' || error.code === '42883') return true;
     var msg = String(error.message || '');
-    return /could not find the function/i.test(msg) ||
+    // Only THIS rpc being absent counts — an unrelated missing-function
+    // error inside an RPC must surface, not trigger the fallback.
+    if (msg.indexOf(name) === -1) return false;
+    return error.code === 'PGRST202' || error.code === '42883' ||
+           /could not find the function/i.test(msg) ||
            /function .* does not exist/i.test(msg);
   }
   var missingRpcs = {}; // per page-load; hard-refresh after the migration
@@ -162,7 +165,7 @@
     if (missingRpcs[name]) return { missing: true };
     var res = await sb.rpc(name, args || {});
     if (res.error) {
-      if (isMissingRpc(res.error)) { missingRpcs[name] = true; return { missing: true }; }
+      if (isMissingRpc(res.error, name)) { missingRpcs[name] = true; return { missing: true }; }
       return { error: res.error };
     }
     return { data: res.data };
@@ -873,6 +876,10 @@
     var task = taskRes.data;
     if (!task) return fail('Task not found.');
 
+    var dailyCheck = await fetchDaily(childId, day);
+    if (dailyCheck.forfeited) {
+      return fail('Today’s earnings were already forfeited — nothing to undo.');
+    }
     var progRes = await sb.from('task_progress').select('*')
       .eq('child_id', childId).eq('task_id', taskId).eq('day', day).maybeSingle();
     if (progRes.error) return fail(progRes.error.message);
@@ -922,6 +929,7 @@
         await addTransaction(fid, childId, "Strike 3 — today's earnings forfeited", -forfeitedAmount);
       }
       daily.forfeited = true;
+      daily.earned_today = Math.max(0, daily.earned_today - forfeitedAmount);
     }
     await saveDaily(daily);
     return { ok: true, strikes: daily.strikes, forfeitedAmount: forfeitedAmount };
