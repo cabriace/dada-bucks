@@ -328,6 +328,21 @@
     ctx = null;
   }
 
+  /**
+   * Change the signed-in user's password (Supabase updateUser — works
+   * with any live session; no email round-trip). Used from the profile
+   * editors on both pages, e.g. to replace a throwaway test password.
+   */
+  async function changePassword(newPassword) {
+    newPassword = String(newPassword || '');
+    if (newPassword.length < 6) {
+      return fail('Your new password needs at least 6 characters.');
+    }
+    var res = await sb.auth.updateUser({ password: newPassword });
+    if (res.error) return fail(errMsg(res.error, 'Could not change your password.'));
+    return { ok: true };
+  }
+
   /* --------------------------------------------------- low-level readers */
   // False until a child_state row is seen WITH the savings column — i.e.
   // until the 2026-12-09 migration has been run. Savings moves check this
@@ -1107,6 +1122,7 @@
     finishSetupChild: finishSetupChild,
     signIn: signIn,
     signOut: signOut,
+    changePassword: changePassword,
 
     // economy
     loadSnapshot: loadSnapshot,
