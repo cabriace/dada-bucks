@@ -29,6 +29,7 @@
   var saveAmt = 10; // stepper amount on the Savings tab
   var meAvatar = null; // avatar chosen in the Me-tab profile editor
   var txExpanded = false; // My history: recent 5, expandable
+  var mePage = null; // Me hub: null = hub root, else sub-page id
 
   var CTX = null;   // Store context (the signed-in child)
   var S = null;     // snapshot for this child (Store.loadSnapshot)
@@ -160,7 +161,11 @@
       return '<button class="tab' + (activeTab === t.id ? ' active' : '') + '" data-tab="' + t.id + '">' + t.label + '</button>';
     }).join('');
     tabsEl.querySelectorAll('[data-tab]').forEach(function (btn) {
-      btn.addEventListener('click', function () { activeTab = btn.getAttribute('data-tab'); render(); });
+      btn.addEventListener('click', function () {
+        activeTab = btn.getAttribute('data-tab');
+        if (activeTab === 'me') mePage = null; // tab tap → Me hub root
+        render();
+      });
     });
   }
 
@@ -415,9 +420,19 @@
   }
 
   /* ----------------------------------------------------------------- ME */
-  function renderMe(s) {
-    var tx = txListHtml(s.transactions);
+  // Simple hub, same pattern as the grown-up Settings: header card, then
+  // grouped rows that tap through to sub-pages with a back button. No
+  // family controls, no delete-account/danger zone, no resets here.
+  function meHubRow(page, icon, iconClass, label, sub) {
+    return '<button class="hub-row" data-me-page="' + page + '">' +
+      '<span class="hub-row-icon ' + iconClass + '" aria-hidden="true">' + icon + '</span>' +
+      '<span class="hub-row-main"><span class="hub-row-label">' + label + '</span>' +
+      (sub ? '<span class="hub-row-sub">' + sub + '</span>' : '') + '</span>' +
+      '<span class="hub-chevron" aria-hidden="true">›</span>' +
+    '</button>';
+  }
 
+  function renderMe(s) {
     var chosen = meAvatar || s.child.avatar;
     var avatarGrid = '<div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:8px;">' +
       Store.AVATARS.map(function (a) {
@@ -425,23 +440,27 @@
           '" style="font-size:24px; padding:8px 12px;">' + a + '</button>';
       }).join('') + '</div>';
 
-    viewEl.innerHTML =
+    var headerCard =
       '<div class="card card-cyan" style="text-align:center;">' +
         '<div class="avatar-big">' + esc(s.child.avatar) + '</div>' +
         '<div class="card-title">' + esc(s.child.name) + '</div>' +
         '<div class="label" style="margin-top:6px;">My Bucks</div>' +
         '<div class="big-number" style="font-size:48px;">' + s.childBalance + ' DB</div>' +
         '<p class="muted" style="margin:4px 0 0;">🐷 In savings: <strong style="color:#1A1A2E;">' + s.savings + ' DB</strong></p>' +
-      '</div>' +
-      '<div class="card" style="margin-top:16px;" data-settings-section="profile">' +
+      '</div>';
+
+    var profileCard =
+      '<div class="card" data-settings-section="profile">' +
         '<div class="card-title">My profile ✏️</div>' +
         '<label class="field" style="margin-top:12px;"><span class="label">My name</span>' +
           '<input class="input" id="me-name" value="' + esc(s.child.name) + '" maxlength="60"></label>' +
         '<div class="label" style="margin-top:12px;">My picture</div>' +
         avatarGrid +
         '<button class="btn btn-primary" id="me-save" style="margin-top:14px;">Save my profile</button>' +
-      '</div>' +
-      '<div class="card" style="margin-top:16px;" data-settings-section="account-security">' +
+      '</div>';
+
+    var accountCard =
+      '<div class="card" data-settings-section="account-security">' +
         '<div class="card-title">My account 🔑</div>' +
         '<div class="label" style="margin-top:12px;">My email</div>' +
         '<p style="font-weight:800; margin:4px 0 0;">' + esc((CTX.user && CTX.user.email) || '') + '</p>' +
@@ -456,17 +475,63 @@
           '<input class="input" id="me-pass2" type="password" placeholder="Type it again" autocomplete="new-password" style="flex:1; min-width:150px;">' +
         '</div>' +
         '<button class="btn" id="me-pass-save" style="margin-top:10px;">Change my password</button>' +
-      '</div>' +
-      '<div class="card" style="margin-top:16px;">' +
-        '<div class="card-title">My history 📜</div>' +
-        '<div style="margin-top:12px;">' + tx + '</div>' +
       '</div>';
+
+    var historyCard =
+      '<div class="card">' +
+        '<div class="card-title">My history 📜</div>' +
+        '<div style="margin-top:12px;">' + txListHtml(s.transactions) + '</div>' +
+      '</div>';
+
+    // mePage survives refresh re-renders, so a realtime/focus refresh
+    // never kicks Sophia out of the sub-page she is on.
+    var titles = {
+      profile: '✏️ My Profile',
+      account: '🔑 My Account',
+      history: '📜 My History'
+    };
+    var page = mePage && titles[mePage] ? mePage : null;
+
+    if (page) {
+      var bodies = { profile: profileCard, account: accountCard, history: historyCard };
+      viewEl.innerHTML =
+        '<div class="hub-subhead">' +
+          '<button class="hub-back" id="me-back">‹ Me</button>' +
+          '<h2 class="section-title" style="color:#fff;">' + titles[page] + '</h2>' +
+        '</div>' +
+        '<div class="stack">' + bodies[page] + '</div>';
+    } else {
+      mePage = null;
+      viewEl.innerHTML =
+        headerCard +
+        '<div class="hub-group-title">My stuff</div>' +
+        '<div class="hub-list">' +
+          meHubRow('profile', '✏️', 'hub-icon-cyan', 'My Profile', 'My name &amp; picture') +
+          meHubRow('account', '🔑', 'hub-icon-pink', 'My Account', 'My email &amp; password') +
+          meHubRow('history', '📜', 'hub-icon-mint', 'My History', 'Bucks I earned &amp; spent') +
+        '</div>';
+    }
+
+    viewEl.querySelectorAll('[data-me-page]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        mePage = btn.getAttribute('data-me-page');
+        render();
+        window.scrollTo(0, 0);
+      });
+    });
+    var back = document.getElementById('me-back');
+    if (back) back.addEventListener('click', function () {
+      mePage = null;
+      render();
+      window.scrollTo(0, 0);
+    });
 
     wireTxToggle(s.transactions);
     viewEl.querySelectorAll('[data-me-avatar]').forEach(function (btn) {
       btn.addEventListener('click', function () { meAvatar = btn.getAttribute('data-me-avatar'); render(); });
     });
-    document.getElementById('me-save').addEventListener('click', async function () {
+    var saveBtn = document.getElementById('me-save');
+    if (saveBtn) saveBtn.addEventListener('click', async function () {
       var r = await Store.updateMyProfile({
         displayName: document.getElementById('me-name').value,
         avatar: chosen
@@ -478,14 +543,16 @@
       toast('Profile saved! ✨');
       refresh();
     });
-    document.getElementById('me-email-save').addEventListener('click', async function () {
+    var emailBtn = document.getElementById('me-email-save');
+    if (emailBtn) emailBtn.addEventListener('click', async function () {
       var r = await Store.changeEmail(document.getElementById('me-email').value);
       toast(r.ok
         ? 'Check the email — a grown-up can help click the confirmation link(s). 📧'
         : r.reason);
       if (r.ok) refresh();
     });
-    document.getElementById('me-pass-save').addEventListener('click', async function () {
+    var passBtn = document.getElementById('me-pass-save');
+    if (passBtn) passBtn.addEventListener('click', async function () {
       var p1 = document.getElementById('me-pass1').value;
       var p2 = document.getElementById('me-pass2').value;
       if (p1 !== p2) { toast('The two passwords don’t match — try again!'); return; }
