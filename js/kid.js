@@ -62,6 +62,39 @@
     }, 0);
   }
 
+  function strikeBadges(strikes) {
+    var html = '<div class="strikes">';
+    for (var i = 0; i < Store.MAX_STRIKES; i++) {
+      html += '<div class="strike-badge' + (i < strikes ? ' filled' : '') + '">' + (i < strikes ? '✕' : (i + 1)) + '</div>';
+    }
+    return html + '</div>';
+  }
+
+  // The strikes card for My Bucks: Sophia can SEE her strikes for the
+  // day and how many she has left — and, on strike 3, that today's
+  // earnings went back to the vault (the store enforces the forfeit;
+  // this is the visible part Cesar asked for).
+  function strikesCard(s) {
+    var left = Store.MAX_STRIKES - s.day.strikes;
+    if (s.day.forfeited || s.day.strikes >= Store.MAX_STRIKES) {
+      return '<div class="card card-pink" style="margin-top:16px; text-align:center;">' +
+        '<div class="label">Strikes today</div>' +
+        '<div style="display:flex; justify-content:center; margin:10px 0;">' + strikeBadges(s.day.strikes) + '</div>' +
+        '<div class="card-title">Strike 3 today 😢</div>' +
+        '<p class="muted">The Bucks you earned today went back to the vault, and no more earning today. Tomorrow is a fresh start — you’ve got this! 🌈</p>' +
+      '</div>';
+    }
+    return '<div class="card" style="margin-top:16px; text-align:center;">' +
+      '<div class="label">Strikes today</div>' +
+      '<div style="display:flex; justify-content:center; margin:10px 0;">' + strikeBadges(s.day.strikes) + '</div>' +
+      '<p class="muted" style="margin:0;">' +
+        (s.day.strikes === 0
+          ? 'No strikes — great job today! 🌟 <strong style="color:#1A1A2E;">3 left.</strong>'
+          : 'You have <strong style="color:#1A1A2E;">' + left + (left === 1 ? ' strike' : ' strikes') + ' left</strong> today. Careful — strike 3 sends today’s Bucks back to the vault!') +
+      '</p>' +
+    '</div>';
+  }
+
   /* --------------------------------------------------------------- refresh */
   async function refresh() {
     if (refreshing || !CTX) return;
@@ -110,6 +143,7 @@
         '<div class="balance-display animate-pop">' + s.childBalance + '</div>' +
         '<div class="card-title">Dada Bucks 🪙</div>' +
       '</div>' +
+      strikesCard(s) +
       '<button class="card" id="go-savings" style="margin-top:16px; width:100%; text-align:left; cursor:pointer; font:inherit; color:inherit;">' +
         '<div class="label">🐷 My Savings — tap to visit!</div>' +
         '<div style="display:flex; justify-content:space-between; align-items:baseline; margin-top:4px;">' +
@@ -347,6 +381,12 @@
         '<div class="label" style="margin-top:12px;">My picture</div>' +
         avatarGrid +
         '<button class="btn btn-primary" id="me-save" style="margin-top:14px;">Save my profile</button>' +
+        '<div class="label" style="margin-top:18px;">My password 🔑</div>' +
+        '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:8px;">' +
+          '<input class="input" id="me-pass1" type="password" placeholder="New password" autocomplete="new-password" style="flex:1; min-width:150px;">' +
+          '<input class="input" id="me-pass2" type="password" placeholder="Type it again" autocomplete="new-password" style="flex:1; min-width:150px;">' +
+        '</div>' +
+        '<button class="btn" id="me-pass-save" style="margin-top:10px;">Change my password</button>' +
       '</div>' +
       '<div class="card" style="margin-top:16px;">' +
         '<div class="card-title">My history 📜</div>' +
@@ -366,6 +406,15 @@
       document.getElementById('whoami').textContent =
         (CTX.profile.avatar || '😀') + ' ' + (CTX.profile.display_name || 'Kid');
       toast('Profile saved! ✨');
+      refresh();
+    });
+    document.getElementById('me-pass-save').addEventListener('click', async function () {
+      var p1 = document.getElementById('me-pass1').value;
+      var p2 = document.getElementById('me-pass2').value;
+      if (p1 !== p2) { toast('The two passwords don’t match — try again!'); return; }
+      var r = await Store.changePassword(p1);
+      if (!r.ok) { toast(r.reason); return; }
+      toast('Password changed! 🔑');
       refresh();
     });
   }
