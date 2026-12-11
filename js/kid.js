@@ -7,8 +7,16 @@
  * boot() bounces everyone else to index.html (a pending child lands on
  * the "a grown-up needs to say yes" screen there).
  *
- * There are NO parent controls here by design — no settings, no strikes,
- * no approvals. The only money-out action a child can take is building a
+ * Multi-family v1: a child in two households gets two POCKETS — one
+ * separate economy per house, side by side on My Bucks, labeled by
+ * house ("Dad's house" / "Mom's house", editable ✏️). Tapping a pocket
+ * selects it; Shop/Savings/History always show that pocket's label.
+ * A pending pocket shows only "waiting" — no family name, no numbers.
+ * Single-pocket (and pre-migration) the page is exactly as before.
+ * Joining another family lives in Me (code entry, pending after).
+ *
+ * There are NO parent controls here by design — no settings, no strikes
+ * controls, no approvals. The only money-out action a child can take is building a
  * spend REQUEST; a grown-up approves or denies it on parent.html. All
  * rules are enforced in js/store.js; this file only renders + calls it.
  * Data syncs across devices through Supabase: realtime updates
@@ -30,6 +38,8 @@
   var meAvatar = null; // avatar chosen in the Me-tab profile editor
   var txExpanded = false; // My history: recent 5, expandable
   var mePage = null; // Me hub: null = hub root, else sub-page id
+  var editingPocketId = null; // pocket whose label is being edited inline
+  var lastFamilyId = null;    // detect pocket switches (cart reset)
 
   var CTX = null;   // Store context (the signed-in child)
   var S = null;     // snapshot for this child (Store.loadSnapshot)
@@ -141,12 +151,164 @@
     '</div>';
   }
 
+  /* ------------------------------------------------------ pocket helpers */
+  function pockets() { return (CTX && CTX.pockets) || []; }
+  function activePockets() {
+    return pockets().filter(function (pk) { return pk.linkStatus === 'active'; });
+  }
+  function pendingPockets() {
+    return pockets().filter(function (pk) { return pk.linkStatus === 'pending'; });
+  }
+  function multiPocket() { return activePockets().length > 1; }
+  function showPockets() {
+    return !!(CTX && CTX.multiFamily &&
+              (activePockets().length > 1 || pendingPockets().length > 0));
+  }
+  function activePocket() {
+    var found = null;
+    pockets().forEach(function (pk) {
+      if (pk.familyId === (CTX && CTX.activeFamilyId)) found = pk;
+    });
+    return found;
+  }
+  function activePocketLabel() {
+    var pk = activePocket();
+    return pk && pk.label ? pk.label : 'My family';
+  }
+  function hasActiveChild() {
+    if (!CTX) return false;
+    if (!CTX.multiFamily) {
+      return !!(CTX.profile && CTX.profile.role === 'child' &&
+                CTX.profile.link_status === 'active');
+    }
+    return activePockets().length > 0;
+  }
+  function hasGrownMembership() {
+    return ((CTX && CTX.memberships) || []).some(function (m) {
+      return m.role !== 'child' && m.link_status === 'active';
+    });
+  }
+  // Header "Grown-up view" link — only if this person is also an
+  // active grown-up in some family.
+  function syncGrownupLink() {
+    var signOut = document.getElementById('sign-out');
+    if (!signOut || !signOut.parentNode) return;
+    var link = document.getElementById('grownup-view-link');
+    if (CTX && CTX.multiFamily && hasGrownMembership()) {
+      if (!link) {
+        link = document.createElement('a');
+        link.id = 'grownup-view-link';
+        link.className = 'btn btn-small';
+        link.href = 'parent.html';
+        link.textContent = '🧑 Grown-up view';
+        signOut.parentNode.insertBefore(link, signOut);
+      }
+    } else if (link) {
+      link.parentNode.removeChild(link);
+    }
+  }
+  // The selected pocket's label, shown on Shop/Savings/History so it
+  // is always clear WHICH house's Bucks are on screen.
+  function pocketBannerHtml() {
+    if (!multiPocket()) return '';
+    return '<div class="pocket-banner">🏠 ' + esc(activePocketLabel()) + '</div>';
+  }
+
+  function pocketEditFormHtml() {
+    if (!editingPocketId) return '';
+    var pk = null;
+    pockets().forEach(function (x) { if (x.familyId === editingPocketId) pk = x; });
+    if (!pk) return '';
+    return '<div class="card card-cream" style="margin-top:12px;">' +
+      '<div class="label">Name this pocket ✏️</div>' +
+      '<p class="muted" style="margin:6px 0 0;">Like “Dad’s house” or “Mom’s house”. ' +
+      'Leave it empty to use the family name (' + esc(pk.name || 'My family') + ').</p>' +
+      '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:10px;">' +
+        '<input class="input" id="pocket-label-input" maxlength="40" placeholder="' +
+          esc(pk.name || 'My family') + '" value="' + esc(pk.pocketLabel || '') +
+          '" style="flex:1; min-width:170px;">' +
+        '<button class="btn btn-primary" id="pocket-label-save">Save</button>' +
+        '<button class="btn" id="pocket-label-cancel">Cancel</button>' +
+      '</div></div>';
+  }
+
+  function pocketCardsHtml() {
+    if (!showPockets()) return '';
+    var cards = pockets().map(function (pk) {
+      if (pk.linkStatus === 'pending') {
+        return '<div class="pocket-card pocket-waiting">' +
+          '<div class="pocket-label">⏳ New pocket</div>' +
+          '<p class="muted" style="margin:8px 0 0;">Waiting for a grown-up to say yes ⏳</p>' +
+        '</div>';
+      }
+      return '<div class="pocket-card' + (pk.selected ? ' selected' : '') + '">' +
+        '<button class="pocket-main" data-pocket="' + pk.familyId + '" ' +
+          'aria-pressed="' + !!pk.selected + '" aria-label="Use the ' + esc(pk.label) + ' pocket">' +
+          '<span class="pocket-label">🏠 ' + esc(pk.label) + (pk.selected ? ' ✓' : '') + '</span>' +
+          '<span class="pocket-balance">' + (pk.balance == null ? '…' : pk.balance) + ' DB</span>' +
+          '<span class="pocket-meta">🐷 Savings ' + (pk.savings == null ? '…' : pk.savings) +
+            ' DB · Strikes today ' + (pk.strikes == null ? '…' : pk.strikes) + '/' + Store.MAX_STRIKES + '</span>' +
+        '</button>' +
+        '<button class="pocket-edit" data-edit-pocket="' + pk.familyId +
+          '" aria-label="Rename the ' + esc(pk.label) + ' pocket">✏️</button>' +
+      '</div>';
+    }).join('');
+    return '<div class="pocket-row">' + cards + '</div>' + pocketEditFormHtml();
+  }
+
+  function wirePocketControls() {
+    viewEl.querySelectorAll('[data-pocket]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        var fid = btn.getAttribute('data-pocket');
+        if (fid === CTX.activeFamilyId) return;
+        var r = await Store.setActiveFamily(fid);
+        if (!r.ok) { toast(r.reason); return; }
+        CTX = r.context;
+        cart = {};
+        editingPocketId = null;
+        toast('Now using your ' + activePocketLabel() + ' pocket 🏠');
+        refresh();
+      });
+    });
+    viewEl.querySelectorAll('[data-edit-pocket]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        editingPocketId = btn.getAttribute('data-edit-pocket');
+        render();
+        var input = document.getElementById('pocket-label-input');
+        if (input) input.focus();
+      });
+    });
+    var save = document.getElementById('pocket-label-save');
+    if (save) save.addEventListener('click', async function () {
+      var r = await Store.setPocketLabel(editingPocketId,
+        document.getElementById('pocket-label-input').value);
+      if (!r.ok) { toast(r.reason); return; }
+      CTX = r.context;
+      editingPocketId = null;
+      toast('Pocket name saved! 🏠');
+      refresh();
+    });
+    var cancel = document.getElementById('pocket-label-cancel');
+    if (cancel) cancel.addEventListener('click', function () {
+      editingPocketId = null;
+      render();
+    });
+  }
+
   /* --------------------------------------------------------------- refresh */
   async function refresh() {
     if (refreshing || !CTX) return;
     refreshing = true;
     try {
-      S = await Store.loadSnapshot(CTX.profile.id);
+      // Reload the context: pockets/memberships can change under us
+      // (a pending pocket approved, a label renamed on another device).
+      var fresh = await Store.loadContext({ view: 'child' });
+      if (fresh) CTX = fresh;
+      if (!hasActiveChild()) { window.location.replace('index.html'); return; }
+      if (lastFamilyId && lastFamilyId !== CTX.activeFamilyId) cart = {};
+      lastFamilyId = CTX.activeFamilyId;
+      if (showPockets()) await Store.loadPockets();
+      S = await Store.loadSnapshot(CTX.profile.id, CTX.activeFamilyId);
       render();
     } catch (e) {
       toast(e.message || 'Could not load — check your connection.');
@@ -171,6 +333,7 @@
 
   function render() {
     if (!S) return;
+    syncGrownupLink();
     renderTabs();
     viewEl.classList.remove('animate-slide-in');
     void viewEl.offsetWidth;
@@ -187,8 +350,11 @@
     var toNext = 100 - (s.savings % 100);
     var pct = s.savings === 0 ? 0 : (s.savings % 100);
     viewEl.innerHTML =
-      '<div class="card card-yellow" style="text-align:center;">' +
+      pocketCardsHtml() +
+      '<div class="card card-yellow" style="text-align:center;' +
+        (showPockets() ? ' margin-top:16px;' : '') + '">' +
         '<div class="avatar-big animate-bounce-soft">' + esc(s.child.avatar) + '</div>' +
+        (showPockets() ? '<div class="pocket-banner">🏠 ' + esc(activePocketLabel()) + '</div>' : '') +
         '<div class="label">Hi ' + esc(s.child.name) + '! You have</div>' +
         '<div class="balance-display animate-pop">' + s.childBalance + '</div>' +
         '<div class="card-title">Dada Bucks 🪙</div>' +
@@ -220,6 +386,7 @@
           '</div>'
         : '');
 
+    wirePocketControls();
     var go = document.getElementById('go-savings');
     if (go) go.addEventListener('click', function () { activeTab = 'savings'; render(); });
   }
@@ -291,9 +458,11 @@
         '</div>';
 
     viewEl.innerHTML =
+      pocketBannerHtml() +
       '<div class="card card-yellow" style="text-align:center;">' +
         '<div style="font-size:52px;" class="animate-bounce-soft">🐷</div>' +
-        '<div class="label">My Savings</div>' +
+        '<div class="label">My Savings' +
+          (multiPocket() ? ' — ' + esc(activePocketLabel()) : '') + '</div>' +
         '<div class="balance-display animate-pop">' + s.savings + '</div>' +
         '<div class="card-title">Dada Bucks saved 🪙</div>' +
         '<p class="muted" style="margin:8px 0 0;">Spend Bucks: <strong style="color:#1A1A2E;">' + s.childBalance + ' DB</strong></p>' +
@@ -327,13 +496,13 @@
       var inBtn = document.getElementById('btn-save-in');
       var outBtn = document.getElementById('btn-save-out');
       if (inBtn) inBtn.addEventListener('click', async function () {
-        var r = await Store.moveToSavings(CTX.profile.id, saveAmt);
+        var r = await Store.moveToSavings(CTX.profile.id, saveAmt, CTX.activeFamilyId);
         if (!r.ok) { toast(r.reason); return; }
         toast('Deposited! Your piggy bank is growing 🐷');
         refresh();
       });
       if (outBtn) outBtn.addEventListener('click', async function () {
-        var r = await Store.moveFromSavings(CTX.profile.id, saveAmt);
+        var r = await Store.moveFromSavings(CTX.profile.id, saveAmt, CTX.activeFamilyId);
         if (!r.ok) { toast(r.reason); return; }
         toast('Withdrawn to your spend Bucks 💸');
         refresh();
@@ -352,6 +521,7 @@
           '<strong>' + l.lineTotal + ' DB</strong></div>';
       }).join('');
       viewEl.innerHTML =
+        pocketBannerHtml() +
         '<div class="card card-pink" style="text-align:center;">' +
           '<div style="font-size:56px;" class="animate-wiggle">📬</div>' +
           '<div class="card-title">Waiting for a grown-up…</div>' +
@@ -382,7 +552,10 @@
 
     viewEl.innerHTML =
       '<h2 class="section-title" style="color:#fff; margin-bottom:6px;">The Shop 🛒</h2>' +
-      '<p class="white-text" style="font-weight:700; margin:0 0 16px;">You have <strong>' + s.childBalance + ' DB</strong>. Pick your treats, then tap Complete — a grown-up checks every request!</p>' +
+      pocketBannerHtml() +
+      '<p class="white-text" style="font-weight:700; margin:0 0 16px;">You have <strong>' + s.childBalance + ' DB</strong>' +
+      (multiPocket() ? ' in your <strong>' + esc(activePocketLabel()) + '</strong> pocket' : '') +
+      '. Pick your treats, then tap Complete — a grown-up checks every request!</p>' +
       '<div class="stack">' + cards + '</div>' +
       '<div class="card card-yellow" style="margin-top:16px;">' +
         '<div style="display:flex; justify-content:space-between; align-items:center;">' +
@@ -447,6 +620,7 @@
         '<div class="label" style="margin-top:6px;">My Bucks</div>' +
         '<div class="big-number" style="font-size:48px;">' + s.childBalance + ' DB</div>' +
         '<p class="muted" style="margin:4px 0 0;">🐷 In savings: <strong style="color:#1A1A2E;">' + s.savings + ' DB</strong></p>' +
+        (multiPocket() ? '<div class="pocket-banner" style="margin-top:10px;">🏠 ' + esc(activePocketLabel()) + ' pocket</div>' : '') +
       '</div>';
 
     var profileCard =
@@ -479,21 +653,65 @@
 
     var historyCard =
       '<div class="card">' +
-        '<div class="card-title">My history 📜</div>' +
+        '<div class="card-title">My history 📜' +
+          (multiPocket() ? ' — ' + esc(activePocketLabel()) : '') + '</div>' +
+        (multiPocket() ? '<p class="muted" style="margin:6px 0 0;">Only your ' +
+          esc(activePocketLabel()) + ' pocket. Tap the other pocket on My Bucks to see its history.</p>' : '') +
         '<div style="margin-top:12px;">' + txListHtml(s.transactions) + '</div>' +
       '</div>';
+
+    // Join another family (multi-family only; hidden pre-migration).
+    // Sophia joining Mom's family from her own account: type that
+    // family's code, wait for a grown-up there to say yes, and a new
+    // pocket appears on My Bucks.
+    var familiesCard = '';
+    if (CTX.multiFamily) {
+      var pocketRows = pockets().map(function (pk) {
+        if (pk.linkStatus === 'pending') {
+          return '<div class="chip" style="flex-wrap:wrap;">' +
+            '<span style="font-size:26px;">⏳</span>' +
+            '<div style="flex:1; min-width:140px;"><strong>New pocket</strong>' +
+            '<div class="task-meta">Waiting for a grown-up to say yes ⏳</div></div></div>';
+        }
+        return '<div class="chip" style="flex-wrap:wrap;">' +
+          '<span style="font-size:26px;">🏠</span>' +
+          '<div style="flex:1; min-width:140px;"><strong>' + esc(pk.label) + '</strong>' +
+          (pk.selected ? ' <span class="badge">Using now</span>' : '') +
+          '<div class="task-meta">' + esc(pk.name || 'My family') + '</div></div>' +
+          '<button class="btn btn-small" data-edit-pocket="' + pk.familyId +
+            '" aria-label="Rename the ' + esc(pk.label) + ' pocket">✏️ Rename</button>' +
+        '</div>';
+      }).join('');
+      familiesCard =
+        '<div class="card">' +
+          '<div class="card-title">My pockets 🏠</div>' +
+          '<p class="muted" style="margin:6px 0 0;">Each house has its own pocket of Bucks. ' +
+          'Tap a pocket on My Bucks to use it.</p>' +
+          '<div class="stack" style="gap:10px; margin-top:12px;">' + pocketRows + '</div>' +
+          pocketEditFormHtml() +
+          '<div class="label" style="margin-top:18px;">Join another family</div>' +
+          '<p class="muted" style="margin:6px 0 0;">Ask a grown-up there for their family linking code and type it here. ' +
+          'They have to say yes first — then your new pocket opens up!</p>' +
+          '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:10px;">' +
+            '<input class="input" id="me-join-code" maxlength="8" autocomplete="off" ' +
+              'placeholder="Family linking code" style="flex:1; min-width:170px; text-transform:uppercase;">' +
+            '<button class="btn btn-primary" id="me-join-family">Join</button>' +
+          '</div>' +
+        '</div>';
+    }
 
     // mePage survives refresh re-renders, so a realtime/focus refresh
     // never kicks Sophia out of the sub-page she is on.
     var titles = {
       profile: '✏️ My Profile',
       account: '🔑 My Account',
-      history: '📜 My History'
+      history: '📜 My History',
+      families: '🏠 My Pockets'
     };
     var page = mePage && titles[mePage] ? mePage : null;
 
     if (page) {
-      var bodies = { profile: profileCard, account: accountCard, history: historyCard };
+      var bodies = { profile: profileCard, account: accountCard, history: historyCard, families: familiesCard };
       viewEl.innerHTML =
         '<div class="hub-subhead">' +
           '<button class="hub-back" id="me-back">‹ Me</button>' +
@@ -509,6 +727,11 @@
           meHubRow('profile', '✏️', 'hub-icon-cyan', 'My Profile', 'My name &amp; picture') +
           meHubRow('account', '🔑', 'hub-icon-pink', 'My Account', 'My email &amp; password') +
           meHubRow('history', '📜', 'hub-icon-mint', 'My History', 'Bucks I earned &amp; spent') +
+          (CTX.multiFamily
+            ? meHubRow('families', '🏠', 'hub-icon-yellow', 'My Pockets',
+                multiPocket() ? activePockets().length + ' pockets · join another family'
+                              : 'Join another family')
+            : '') +
         '</div>';
     }
 
@@ -527,6 +750,16 @@
     });
 
     wireTxToggle(s.transactions);
+    wirePocketControls();
+    var joinBtn = document.getElementById('me-join-family');
+    if (joinBtn) joinBtn.addEventListener('click', async function () {
+      var r = await Store.joinAdditionalFamily(
+        document.getElementById('me-join-code').value, 'child');
+      if (!r.ok) { toast(r.reason); return; }
+      CTX = r.context;
+      toast('Request sent! A grown-up there needs to say yes ⏳');
+      refresh();
+    });
     viewEl.querySelectorAll('[data-me-avatar]').forEach(function (btn) {
       btn.addEventListener('click', function () { meAvatar = btn.getAttribute('data-me-avatar'); render(); });
     });
@@ -567,10 +800,11 @@
   async function boot() {
     var session = await Store.getSession();
     if (!session) { window.location.replace('index.html'); return; }
-    CTX = await Store.loadContext();
+    CTX = await Store.loadContext({ view: 'child' });
     if (!CTX || !CTX.profile) { window.location.replace('index.html'); return; }
-    if (CTX.profile.role !== 'child') { window.location.replace('parent.html'); return; }
-    if (CTX.profile.link_status === 'pending') { window.location.replace('index.html'); return; }
+    // Post-migration: any active child membership opens this page
+    // (index.html routes grown-up-only / pending people elsewhere).
+    if (!hasActiveChild()) { window.location.replace('index.html'); return; }
 
     document.getElementById('whoami').textContent =
       (CTX.profile.avatar || '😀') + ' ' + (CTX.profile.display_name || 'Kid');
