@@ -2565,6 +2565,7 @@
 
     // auth + onboarding
     getSession: getSession,
+    ensureSession: ensureSession,
     loadContext: loadContext,
     getContext: function () { return ctx; },
     setCurrentChild: function (id) { if (ctx) ctx.currentChildId = id; },
