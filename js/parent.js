@@ -93,8 +93,8 @@
   // Header "Kid view" link — only for people who are also an active
   // child somewhere. Kept in sync on every render.
   function syncKidViewLink() {
-    var signOut = document.getElementById('sign-out');
-    if (!signOut || !signOut.parentNode) return;
+    var anchor = document.getElementById('refresh-btn');
+    if (!anchor || !anchor.parentNode) return;
     var link = document.getElementById('kid-view-link');
     if (CTX && CTX.multiFamily && hasKidMembership()) {
       if (!link) {
@@ -103,7 +103,7 @@
         link.className = 'btn btn-small';
         link.href = 'kid.html';
         link.textContent = '🧒 Kid view';
-        signOut.parentNode.insertBefore(link, signOut);
+        anchor.parentNode.insertBefore(link, anchor);
       }
     } else if (link) {
       link.parentNode.removeChild(link);
@@ -1012,7 +1012,8 @@
           '</span></span>' +
         '</button>' +
       '</div>' +
-      '<p class="muted" style="margin:10px 4px 0; color:#fff;">♻️ Reset Bucks &amp; history lives in <strong>Security → Danger zone</strong> now — password + type RESET, so it can’t happen by accident.</p>';
+      '<p class="muted" style="margin:10px 4px 0; color:#fff;">♻️ Reset Bucks &amp; history lives in <strong>Security → Danger zone</strong> now — password + type RESET, so it can’t happen by accident.</p>' +
+      '<p style="text-align:center; margin:28px 0 8px;"><button class="btn" id="sign-out-bottom">Sign out</button></p>';
   }
 
   function wireSettingsPage() {
@@ -1038,6 +1039,16 @@
     wireTreatsCard();
     wireStrikeReset();
     wireResetEconomy();
+    wireSignOut();
+  }
+
+  function wireSignOut() {
+    var btn = document.getElementById('sign-out-bottom');
+    if (!btn) return;
+    btn.addEventListener('click', async function () {
+      await Store.signOut();
+      window.location.replace('index.html');
+    });
   }
 
   function wireVaultCard() {
@@ -1336,11 +1347,6 @@
 
     document.getElementById('whoami').textContent =
       'Hi, ' + (CTX.profile.display_name || 'Grown-up');
-    document.getElementById('sign-out').addEventListener('click', async function () {
-      await Store.signOut();
-      window.location.replace('index.html');
-    });
-
     // Mark typed-in fields so realtime re-renders preserve them.
     viewEl.addEventListener('input', function (e) {
       if (e.target && e.target.id) e.target.setAttribute('data-dirty', '1');
