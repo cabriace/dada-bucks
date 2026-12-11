@@ -126,12 +126,52 @@ Supabase *auth account* still exists (deleting it would need an admin
 API), so if they sign in again they land on "finish setup" and would need
 the linking code to re-apply — a grown-up still has to say yes.
 
+### Who can do what (co-parent permissions, Dec 10)
+
+Cesar's principle: **anything the admin set up, a co-parent cannot
+change or delete — they'd ask the admin.**
+
+| Action | Admin (founding parent) | Co-Parent | Child |
+|--------|------------------------|-----------|-------|
+| Change vault max / Vault & Rules | ✅ | 👁️ read-only | — |
+| Reset Bucks & history (danger zone) | ✅ password + type RESET | 🔒 ask the admin | — |
+| Add a task / treat | ✅ | ✅ their own | — |
+| Edit / delete a task / treat | ✅ all of them | ✅ only ones they made | — |
+| Reset today's strikes | ✅ | ✅ | — |
+| Earn / strikes / approve spends | ✅ | ✅ | — |
+| Confirm a pending child | ✅ | ✅ | — |
+| Confirm a pending co-parent | ✅ | 🔒 admin only | — |
+| Remove a child | ✅ | ✅ | — |
+| Remove a co-parent | ✅ | 🔒 admin only | — |
+| Delete own account | ✅ (guards apply) | ✅ (guards apply) | no button |
+
+How ownership works: tasks/treats carry `created_by` (the grown-up who
+made them). The migration adds the column and **backfills existing
+rows to the family admin**, so the seeded lists — and anything added
+before the migration — count as admin-owned. If a creator is later
+removed, `created_by` becomes NULL and the item counts as admin-owned
+(removing a co-parent never deletes their tasks/treats). In Settings,
+locked rows show 🔒 "Made by Admin" (or the maker's name) and are
+read-only; a co-parent's own rows say "Made by you" and stay editable.
+
+**Enforcement honesty:** the client Store + UI enforce all of this
+today, including before the migration (existing items have no creator
+stamp yet, so co-parents see them locked; items a co-parent adds
+pre-migration get no stamp either and will also look admin-owned until
+the admin re-creates them — add co-parent items after the migration
+for clean ownership). But pre-migration, a determined co-parent could
+still bypass the app and write directly through the API under the
+Dec 9 family-wide policies. The migration's RPCs
+(`dada_set_vault_cap` / `dada_reset_economy` require admin; catalog
+update/delete check creator-or-admin) plus revoked direct writes are
+what make it airtight server-side.
+
 ## The pages
 
 | Page          | Who it's for | What's in it |
 |---------------|--------------|--------------|
 | `index.html`  | Everyone     | Landing page (logged-out) + entry/onboarding: single sign-in form, forgot-password by emailed code (+ recovery link), email-confirmation code screen, Create account → role question ("I'm a Parent" / "I'm a Child") → sign-up, linking-code + waiting success screens, finish-setup fallback. Signed-in users skip the landing page. |
-| `parent.html` | Grown-ups    | **Home** (vault + child stash + savings, today's earnings, strikes, pending requests, link-request banner) · **Earn** (task tracker with + / −) · **Requests** (approve / deny spends from any child) · **Settings** (native-style hub: profile header card, then grouped icon rows with chevrons — General: Account Details (name/picture/phone/email), Security (password, danger zone at the bottom: reset Bucks & history — password + type RESET — then delete account), Family (linking code + rotate, link requests with count badge, members + remove); Family & Bucks: Vault & Rules, Tasks & Payouts, Edit Treats, Transaction History — recent 5 with expand/collapse to the latest 50; Reset group at the very bottom: reset today's strikes (asks "are you sure?" first). Rows tap through to sub-pages with a ‹ Settings back button; tapping the Settings tab returns to the hub). A **Managing** dropdown at the top picks which child you're looking at (all children share the one family linking code). |
+| `parent.html` | Grown-ups    | **Home** (vault + child stash + savings, today's earnings, strikes, pending requests, link-request banner) · **Earn** (task tracker with + / −) · **Requests** (approve / deny spends from any child) · **Settings** (native-style hub: profile header card, then grouped icon rows with chevrons — General: Account Details (name/picture/phone/email), Security (password, danger zone at the bottom: reset Bucks & history — admin only, password + type RESET — then delete account), Family (linking code + rotate, link requests with count badge, members + remove); Family & Bucks: Vault & Rules, Tasks & Payouts, Edit Treats, Transaction History — recent 5 with expand/collapse to the latest 50; Reset group at the very bottom: reset today's strikes (asks "are you sure?" first). Rows tap through to sub-pages with a ‹ Settings back button; tapping the Settings tab returns to the hub). A **Managing** dropdown at the top picks which child you're looking at (all children share the one family linking code). |
 | `kid.html`    | Kids only    | **💰 My Bucks** (giant balance + a savings card that taps through to…) · **🛒 Shop** (build a treat request) · **🐷 Savings** (savings balance, how interest grows, Deposit/Withdraw buttons, then 🏆 Savings Achievements — the 100→+1/day ladder with reached tiers checked/crossed off as Completed) · **😀 Me** (hub: balance/savings header card, then My Profile / My Account / My History rows tapping through to sub-pages with a ‹ Me back button; history is recent 5 with expand/collapse) |
 
 Both app pages require a signed-in session of the right role and bounce
@@ -209,7 +249,10 @@ parent/coparent/child, display name, avatar, phone, link_status) ·
   The admin can remove a co-parent account entirely
   (`dada_remove_coparent`); grown-ups can remove a child. Removal
   deletes the auth account (not just unlinking), and the UI then offers
-  to rotate the linking code.
+  to rotate the linking code. **Co-parent permissions** (see the matrix
+  under Accounts): vault max and Reset Bucks & history are admin-only
+  RPCs; tasks/treats are creator-or-admin for edit/delete via
+  `created_by` (backfilled to the admin; NULL = admin-owned).
 - Row Level Security is enabled on **every** table and is **role-aware**:
   a pending member (child or co-parent) can read only their own profile;
   an active child reads
