@@ -44,6 +44,14 @@ balances/history unchanged, Christa still co-parent, Sophia's pocket
 label editable in her view. Do NOT re-run `schema.sql` on the existing
 project afterwards — it would undo the hardening.
 
+**Small follow-up paste (Dec 11, leave-family + instant strikes):**
+existing projects also paste
+[`supabase/repair-2026-12-11-leave-family-realtime.sql`](supabase/repair-2026-12-11-leave-family-realtime.sql)
+once (same SQL Editor steps; idempotent, touches no family data).
+It adds `dada_leave_family` and puts strikes/vault/catalog/history
+tables into the realtime publication. `schema.sql` and the migration
+file already contain both for fresh installs / re-runs.
+
 **Fresh project only:** paste [`supabase/schema.sql`](supabase/schema.sql)
 instead (it already contains the final hardened multi-family state);
 do not run both files. (The older `migration-2026-12-09-savings.sql` is
@@ -226,10 +234,18 @@ transfers between pockets are a possible later addition, not v1.
   `dada_my_memberships()`, never the code row). RPCs take `p_family_id`
   and validate the caller's membership+role in that family; null means
   the caller's primary (earliest) family, for back-compat.
-- **v1 limits (accepted, later phase):** no leave-family /
-  withdraw-pending / admin-transfer yet — a member leaves a family by
-  being removed by a grown-up/admin there, and adminship stays with
-  the founding parent. No pocket transfers. Rotating a linking code
+- **Leave family (Dec 11):** Settings → Family → My families has a
+  **Leave** button next to each family where you are co-parent, and
+  **Cancel request** next to a pending one; kids leave a pocket from
+  Me → My Pockets (balance warning first — pocket Bucks return to
+  that vault, exactly like removal). Admins cannot leave (adminship
+  stays with the founding parent; admin-transfer is still a later
+  phase). Leaving never deletes the account — leaving your last
+  family lands on finish-setup. Needs
+  `supabase/repair-2026-12-11-leave-family-realtime.sql` pasted once
+  (below); until then Leave fails plainly and says so.
+- **v1 limits (accepted, later phase):** no admin-transfer yet.
+  No pocket transfers. Rotating a linking code
   does not cancel already-pending link requests from the old code
   (decline them in Link requests). Consider rotating the original
   6-character code to 8 characters after the migration.
@@ -288,10 +304,21 @@ cannot reach grown-up functions.
   with per-treat qty caps). A grown-up approves (Bucks move child → vault)
   or denies (nothing moves).
 - Every earn, spend, forfeit and undo writes a **timestamped transaction**.
-- Pages update **live**: the parent page hears about new requests and
-  link requests as they happen, and the kid page hears about approvals
-  and balance changes (Supabase realtime, with a refetch on window focus
-  as a fallback).
+- Pages update **live** (Supabase realtime): requests, approvals,
+  balances, **strikes and task counts**, vault, task/treat edits,
+  history, membership changes (confirm/decline/remove/leave) and
+  pocket labels land on the other device without a reload — events
+  are debounced into one refetch that preserves the open tab/sub-page,
+  unsaved typing and scroll position. Refetch on window focus /
+  tab-visible and a header **↻ Refresh** button (home-screen apps have
+  no reload button) are the fallbacks. Strikes/vault/catalog/history
+  tables joined the realtime publication in
+  `supabase/repair-2026-12-11-leave-family-realtime.sql` — paste it
+  once (SQL Editor → Run) or those specific updates stay reload-only;
+  everything else is already live. RLS scopes realtime events, so no
+  family hears another family's changes. (A family *rename* reaches
+  grown-ups live; a child's pocket label catches up on next refresh,
+  since children never read the families row.)
 
 ## Architecture
 
