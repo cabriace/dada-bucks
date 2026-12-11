@@ -129,7 +129,7 @@ Supabase JS client loaded from CDN.
 
 | Step | What happens |
 |------|--------------|
-| **Landing page** | Logged-out visitors see what Dada Bucks is, with **Sign in** and **Create account**. Signed-in users skip it entirely and land on their dashboard. Sign-out returns to the landing page. |
+| **Landing page** | Logged-out visitors see what Dada Bucks is, with **Sign in** and **Create account**. Signed-in users skip it entirely and land on their dashboard. Sign out lives at the very bottom of Settings (grown-ups) / Me (kids) — and at the bottom of the waiting and finish-setup screens — as its own centered button; it returns to the landing page. |
 | **Sign-in** | ONE email + password form for everyone (with a forgot-password link); the app routes by role: grown-ups → `parent.html`, confirmed kids → `kid.html`, pending members → the waiting screen. |
 | **Parent sign-up** | Create account → "I'm a Parent" → name + email + password (8+ characters, typed twice) + optional phone. Creates a **family**, generates its **linking code** (8 characters for new families), seeds the starter tasks/treats and a full 1000 DB vault. The code is shown BIG on the success screen — and lives in Settings afterwards, where a grown-up can also rotate it (old code stops working immediately). |
 | **Co-Parent sign-up** | Name + email + password + the family's linking code → **pending** until the **family admin** (the founding parent) says yes in Settings → Link requests. A leaked code alone grants nothing; pending co-parents see only a waiting screen. |
