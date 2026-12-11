@@ -427,8 +427,34 @@ input, select { font-family: inherit; }
   border-radius: 50%;
   box-shadow: 0 4px 0 #1A1A2E;
 }
-.hub-profile-name { font-size: 24px; font-weight: 900; line-height: 1.15; overflow-wrap: anywhere; }
-.hub-profile-sub { font-size: 14px; font-weight: 700; color: #6B6B8C; margin-top: 3px; overflow-wrap: anywhere; }
+.hub-profile-name {
+  display: block;
+  font-size: 24px;
+  font-weight: 900;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.hub-profile-sub {
+  display: block;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.45;
+  color: #6B6B8C;
+  margin-top: 7px;
+  overflow-wrap: anywhere;
+}
+.badge {
+  display: inline-block;
+  padding: 3px 10px;
+  font-size: 12px;
+  font-weight: 900;
+  color: #1A1A2E;
+  background: #FFF6D6;
+  border: 2px solid #1A1A2E;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.input:disabled { background: #EFEFF6; color: #6B6B8C; cursor: not-allowed; }
 .hub-subhead {
   display: flex;
   align-items: center;
