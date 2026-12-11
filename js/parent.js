@@ -1012,7 +1012,6 @@
           '</span></span>' +
         '</button>' +
       '</div>' +
-      '<p class="muted" style="margin:10px 4px 0; color:#fff;">♻️ Reset Bucks &amp; history lives in <strong>Security → Danger zone</strong> now — password + type RESET, so it can’t happen by accident.</p>' +
       '<p style="text-align:center; margin:28px 0 8px;"><button class="btn" id="sign-out-bottom">Sign out</button></p>';
   }
 
