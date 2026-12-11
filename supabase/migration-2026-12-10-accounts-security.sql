@@ -1820,6 +1820,74 @@ begin
 end;
 $$;
 
+-- Leave ONE family yourself (Dec 11): the self-service counterpart of
+-- dada_remove_member, for the co-parent who joined the wrong household
+-- or the child closing a pocket — no admin needed.
+--   * Admin ('parent') cannot leave: adminship stays with the founder
+--     until admin-transfer exists; delete-account guards apply instead.
+--   * Pending membership: withdrawing the request — membership row
+--     deleted, nothing else touched.
+--   * Active child: pocket cleanup exactly like removal (stash +
+--     savings return to that family's vault; pocket/daily/progress/
+--     pending-request rows deleted; resolved requests + history stay).
+--   * Active co-parent: their tasks/treats stay and become
+--     admin-owned (created_by -> null), same as removal.
+--   * The ACCOUNT is never deleted here, even when this was the last
+--     membership: the person lands on finish-setup and can create or
+--     re-join a family (with a fresh yes). Account deletion remains
+--     dada_delete_my_account's job.
+-- Returns {ok, family_id, role, link_status, remaining_memberships}.
+create or replace function public.dada_leave_family(p_family_id uuid)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  me public.memberships;
+  v_remaining int;
+begin
+  if v_uid is null then
+    raise exception 'Sign in first.';
+  end if;
+  if p_family_id is null then
+    raise exception 'Which family do you want to leave?';
+  end if;
+  perform public.dada_family_lock(p_family_id);
+  select * into me from public.memberships
+    where family_id = p_family_id and user_id = v_uid
+    for update;
+  if not found then
+    raise exception 'You are not a member of that family.';
+  end if;
+  if me.role = 'parent' then
+    raise exception 'The family admin cannot leave this family.';
+  end if;
+
+  if me.link_status = 'active' and me.role = 'child' then
+    perform public.dada_cleanup_child_pocket(p_family_id, v_uid);
+  end if;
+  if me.link_status = 'active' and me.role = 'coparent' then
+    update public.tasks set created_by = null
+      where family_id = p_family_id and created_by = v_uid;
+    update public.spend_items set created_by = null
+      where family_id = p_family_id and created_by = v_uid;
+  end if;
+
+  delete from public.memberships where id = me.id;
+  select count(*) into v_remaining
+    from public.memberships where user_id = v_uid;
+  if v_remaining > 0 then
+    perform public.dada_sync_legacy_mirror(v_uid);
+  end if;
+  return jsonb_build_object('ok', true, 'family_id', p_family_id,
+    'role', me.role, 'link_status', me.link_status,
+    'remaining_memberships', v_remaining);
+end;
+$$;
+
 -- Delete the caller's own account, across ALL their families.
 --   * Admin of a family with other members: refused (whole-family
 --     deletion is a separate product decision, not a silent side effect).
@@ -3086,6 +3154,7 @@ grant execute on function
   public.dada_remove_member(uuid, uuid),
   public.dada_delete_child_account(uuid, uuid),
   public.dada_remove_coparent(uuid, uuid),
+  public.dada_leave_family(uuid),
   public.dada_delete_my_account(),
   public.dada_apply_interest(uuid, date, uuid),
   public.dada_move_savings(uuid, int, text, uuid),
@@ -3110,17 +3179,32 @@ alter table public.profiles replica identity full;
 alter table public.memberships replica identity full;
 alter table public.spend_requests replica identity full;
 alter table public.child_state replica identity full;
+-- Instant updates (Dec 11): deletes must carry family_id/child_id so
+-- realtime filters still match the old row.
+alter table public.family_state replica identity full;
+alter table public.tasks replica identity full;
+alter table public.spend_items replica identity full;
+alter table public.task_progress replica identity full;
+alter table public.daily_state replica identity full;
+alter table public.transactions replica identity full;
 
--- Realtime (idempotent): RLS above still applies to realtime events.
--- families: name/code changes for grown-ups; memberships: confirm/
--- decline/remove and pocket labels landing live on other devices.
+-- Realtime (idempotent): RLS above still applies to realtime events, so
+-- a subscriber only ever hears about rows they could SELECT — no
+-- cross-family leakage. families: name/code changes for grown-ups;
+-- memberships: confirm/decline/remove/leave + pocket labels;
+-- daily_state/task_progress: strikes + task counts (the Dec 11
+-- "strikes need a reload" fix); family_state: vault; tasks/
+-- spend_items: catalog edits; transactions: history. spend_request_
+-- lines stay out — the spend_requests row event covers the request.
 do $$
 declare
   t text;
 begin
   if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
     foreach t in array array[
-      'spend_requests', 'child_state', 'profiles', 'memberships', 'families'
+      'spend_requests', 'child_state', 'profiles', 'memberships', 'families',
+      'family_state', 'tasks', 'spend_items', 'task_progress',
+      'daily_state', 'transactions'
     ] loop
       if not exists (
         select 1 from pg_publication_tables
