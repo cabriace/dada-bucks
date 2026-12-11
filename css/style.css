@@ -594,3 +594,5 @@ input, select { font-family: inherit; }
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: rgba(255, 255, 255, 0.2); border-radius: 3px; }
 ::-webkit-scrollbar-thumb { background: #1A1A2E; border-radius: 3px; }
+
+/* Settings hub rows/groups/back button: see .hub-* above. */
