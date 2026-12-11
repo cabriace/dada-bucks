@@ -1,46 +1,60 @@
 -- ============================================================================
--- Dada Bucks — Supabase schema + Row Level Security
+-- Dada Bucks — Supabase schema + Row Level Security (FINAL state)
 -- ----------------------------------------------------------------------------
--- Paste this whole file ONCE into the Supabase SQL Editor
--- (Dashboard → SQL Editor → New query → Run). It is safe to run on a fresh
--- project. It creates:
---   * the families / profiles / economy tables,
---   * helper functions (linking codes, current_family_id, is_family_child),
---   * Row Level Security on every table, scoped to the user's own family,
---   * realtime publication entries for spend_requests / child_state / profiles.
---
--- ⚠️ HARDENING: after running this file, also run
--- migration-2026-12-10-accounts-security.sql (same SQL Editor). This
--- base schema alone has the Dec 9 family-wide policies; the migration
--- installs role-aware RLS + atomic RPC writes. See README "Security
--- model".
+-- ⚠️ WHICH FILE DO I RUN?
+--   * Brand-new Supabase project: paste THIS file once into the SQL
+--     Editor (Dashboard → SQL Editor → New query → Run). It is the whole
+--     final model — multi-family memberships, role-aware RLS, atomic
+--     dada_* RPC writes — equivalent to the Dec 9 base schema plus
+--     migration-2026-12-10-accounts-security.sql. Do NOT also run the
+--     migration afterwards.
+--   * The existing "dada-bucks" project (Dec 9 schema, real family
+--     data): run migration-2026-12-10-accounts-security.sql ONLY.
+--     Never run this file there — it is not an upgrade path and would
+--     not backfill memberships/pockets from the legacy profile columns.
 --
 -- Design notes:
 --   * All currency is 100% pretend. No real money lives here, ever.
---   * A "family" is created by a Parent at sign-up (that parent is the
---     family ADMIN) and gets a linking code. Co-parents and children
---     join by entering that code.
---   * Children AND co-parents who join start link_status = 'pending'
---     and cannot use the app until confirmed: children by any grown-up,
---     co-parents by the admin only (enforced by the migration's RPCs;
---     this base schema alone is the permissive Dec 9 model).
---   * There is deliberately NO trigger on auth.users: the client inserts
---     the profile row itself right after sign-up (see js/store.js), which
---     the "profiles_insert_own" policy below allows.
+--   * A person belongs to MANY families via public.memberships, with a
+--     role per family: 'parent' = that family's admin (its founder),
+--     'coparent', or 'child'. Memberships are authoritative; profiles is
+--     identity (display_name/avatar/phone) and its legacy
+--     family_id/role/link_status columns are RPC-mirrored to the primary
+--     membership for back-compat only.
+--   * Separate economies per household: each family has its own vault,
+--     tasks, treats, linking code and history, and a child has one
+--     pocket (child_state row) PER family, labelable per household
+--     (memberships.pocket_label, default = families.name). No transfers
+--     between pockets in v1.
+--   * Children AND co-parents who join by linking code start
+--     link_status = 'pending' and cannot use the family until confirmed:
+--     children by any grown-up of that family, co-parents by its admin
+--     only. All writes go through security-definer dada_* RPCs; direct
+--     table writes are revoked except own-profile edits (guarded).
+--   * There is deliberately NO trigger on auth.users: sign-up create/join
+--     RPCs insert the profile + membership atomically.
+--   * The function/policy/grant section below the tables is mirrored
+--     verbatim from the migration file (between its SHARED-FINAL-STATE
+--     markers). Regenerate this file from there; do not hand-edit both.
 -- ============================================================================
 
-create extension if not exists pgcrypto;  -- gen_random_uuid()
+begin;
+
+create extension if not exists pgcrypto;  -- gen_random_uuid() / gen_random_bytes()
 
 -- ----------------------------------------------------------------------------
--- Tables
+-- Tables (final shape; the migration reaches this same shape by backfill)
 -- ----------------------------------------------------------------------------
 
 create table if not exists public.families (
   id           uuid primary key default gen_random_uuid(),
   linking_code text unique not null,
+  name         text,  -- 1..80 chars when set (families_name_len check below)
   created_at   timestamptz not null default now()
 );
 
+-- Identity. family_id/role/link_status are a legacy mirror of the
+-- primary membership, maintained by the RPCs — memberships govern.
 create table if not exists public.profiles (
   id           uuid primary key references auth.users on delete cascade,
   family_id    uuid references public.families on delete set null,
@@ -50,6 +64,20 @@ create table if not exists public.profiles (
   phone        text,  -- optional, notifications only
   link_status  text not null default 'active' check (link_status in ('active', 'pending')),
   created_at   timestamptz not null default now()
+);
+
+-- Person x family x role. pocket_label is the child's own name for this
+-- household's pocket ("Dad's house"); null = show the family name.
+create table if not exists public.memberships (
+  id           uuid primary key default gen_random_uuid(),
+  family_id    uuid not null references public.families on delete cascade,
+  user_id      uuid not null references public.profiles on delete cascade,
+  role         text not null check (role in ('parent', 'coparent', 'child')),
+  link_status  text not null default 'pending'
+                 check (link_status in ('active', 'pending')),
+  pocket_label text check (pocket_label is null or length(pocket_label) <= 40),
+  created_at   timestamptz not null default now(),
+  unique (family_id, user_id)
 );
 
 -- The shared Vault for a family (starts full at 1000 pretend Bucks).
@@ -62,22 +90,22 @@ create table if not exists public.family_state (
   vault_cap int not null default 1000 check (vault_cap > 0)
 );
 
--- One row per child: their spendable stash, plus their Savings.
--- Savings grows by "interest": every full 100 DB saved earns 1 DB per
--- day, paid from the vault (see Store.applyInterest in js/store.js).
+-- One row per child PER FAMILY: that household pocket's spendable stash,
+-- plus its Savings. Savings grows by "interest": every full 100 DB saved
+-- earns 1 DB per day, paid from that family's vault.
 -- interest_through is the last date interest was credited through.
 create table if not exists public.child_state (
-  child_id         uuid primary key references public.profiles on delete cascade,
+  family_id        uuid not null references public.families on delete cascade,
+  child_id         uuid not null references public.profiles on delete cascade,
   balance          int not null default 0 check (balance >= 0),
   savings          int not null default 0 check (savings >= 0),
-  interest_through date
+  interest_through date,
+  primary key (family_id, child_id)
 );
 
 -- created_by = the grown-up who made the task/treat (co-parent
 -- permissions: co-parents edit/delete only their own; the admin edits/
--- deletes all; NULL — creator removed — counts as admin-owned). The
--- Dec 10 migration adds/backfills this column on existing databases
--- and enforces the rule in its RPCs.
+-- deletes all; NULL — creator removed — counts as admin-owned).
 create table if not exists public.tasks (
   id         uuid primary key default gen_random_uuid(),
   family_id  uuid not null references public.families on delete cascade,
@@ -103,23 +131,27 @@ create table if not exists public.spend_items (
   created_at timestamptz not null default now()
 );
 
--- Task completions, keyed by calendar day so a new day starts fresh.
+-- Task completions, keyed by family + calendar day so a new day (and the
+-- other household) starts fresh.
 create table if not exists public.task_progress (
-  child_id uuid not null references public.profiles on delete cascade,
-  task_id  uuid not null references public.tasks on delete cascade,
-  day      date not null,
-  count    int not null default 0,
-  primary key (child_id, task_id, day)
+  family_id uuid not null references public.families on delete cascade,
+  child_id  uuid not null references public.profiles on delete cascade,
+  task_id   uuid not null references public.tasks on delete cascade,
+  day       date not null,
+  count     int not null default 0,
+  primary key (family_id, child_id, task_id, day)
 );
 
--- Per-child, per-day strike + earnings state (drives the strike-3 forfeit).
+-- Per-family, per-child, per-day strike + earnings state (drives the
+-- strike-3 forfeit in that household only).
 create table if not exists public.daily_state (
+  family_id    uuid not null references public.families on delete cascade,
   child_id     uuid not null references public.profiles on delete cascade,
   day          date not null,
   strikes      int not null default 0,
   earned_today int not null default 0,
   forfeited    bool not null default false,
-  primary key (child_id, day)
+  primary key (family_id, child_id, day)
 );
 
 create table if not exists public.spend_requests (
@@ -148,37 +180,600 @@ create table if not exists public.transactions (
   created_at timestamptz not null default now()
 );
 
+-- Join-attempt throttling (only the security-definer join RPCs touch it;
+-- RLS on with no policies, so clients get nothing).
+create table if not exists public.join_attempts (
+  user_id      uuid primary key references auth.users on delete cascade,
+  attempts     int not null default 0,
+  window_start timestamptz not null default now(),
+  locked_until timestamptz
+);
+
 -- ----------------------------------------------------------------------------
--- Helper functions
+-- Drop pre-multi-family function signatures. Adding p_family_id creates a
+-- new overload; the old one must not stay callable beside it. (On the
+-- live Dec 9 database these never existed — the drops are for re-runs and
+-- for any database that took an intermediate build.)
+-- ----------------------------------------------------------------------------
+drop function if exists public.dada_require_parent();
+drop function if exists public.dada_require_admin();
+drop function if exists public.dada_create_family(text, text);
+drop function if exists public.dada_confirm_member(uuid);
+drop function if exists public.dada_decline_member(uuid);
+drop function if exists public.dada_confirm_child(uuid);
+drop function if exists public.dada_decline_child(uuid);
+drop function if exists public.dada_rotate_linking_code();
+drop function if exists public.dada_delete_child_account(uuid);
+drop function if exists public.dada_remove_coparent(uuid);
+drop function if exists public.dada_apply_interest(uuid, date);
+drop function if exists public.dada_move_savings(uuid, int, text);
+drop function if exists public.dada_earn(uuid, uuid, date);
+drop function if exists public.dada_unearn(uuid, uuid, date);
+drop function if exists public.dada_add_strike(uuid, date);
+drop function if exists public.dada_reset_strikes(uuid, date);
+drop function if exists public.dada_create_spend_request(jsonb);
+drop function if exists public.dada_approve_request(uuid);
+drop function if exists public.dada_deny_request(uuid);
+drop function if exists public.dada_add_task(text, text, int, int);
+drop function if exists public.dada_update_task(uuid, text, text, int, int);
+drop function if exists public.dada_delete_task(uuid);
+drop function if exists public.dada_add_spend_item(text, text, int, text, int);
+drop function if exists public.dada_update_spend_item(uuid, text, text, int, text, int, boolean);
+drop function if exists public.dada_delete_spend_item(uuid);
+drop function if exists public.dada_set_vault_cap(int);
+drop function if exists public.dada_reset_economy();
+
+-- ----------------------------------------------------------------------------
+-- Internal helpers (not callable by clients; see revokes at the end)
 -- ----------------------------------------------------------------------------
 
--- Generate a unique 6-character linking code from unambiguous characters
--- (no 0/O, 1/I/L — easy to read aloud and type on a kid's iPad).
-create or replace function public.generate_linking_code()
+-- Unambiguous alphabet (no 0/O, 1/I/L). Rejection-sampled random bytes.
+create or replace function public.dada_new_linking_code(p_len int)
 returns text
 language plpgsql
+volatile
 security definer
-set search_path = public
+set search_path = public, extensions  -- pgcrypto may live in extensions on Supabase
 as $$
 declare
   alphabet constant text := 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  code text := '';
+  b int;
+begin
+  while length(code) < p_len loop
+    b := get_byte(gen_random_bytes(1), 0);
+    if b < 248 then  -- 248 = 31 * 8, avoids modulo bias (31-char alphabet)
+      code := code || substr(alphabet, 1 + (b % 31), 1);
+    end if;
+  end loop;
+  return code;
+end;
+$$;
+
+create or replace function public.dada_unique_linking_code(p_len int)
+returns text
+language plpgsql
+volatile
+security definer
+set search_path = public, extensions
+as $$
+declare
   code text;
-  i int;
 begin
   loop
-    code := '';
-    for i in 1..6 loop
-      code := code || substr(alphabet, 1 + floor(random() * length(alphabet))::int, 1);
-    end loop;
+    code := public.dada_new_linking_code(p_len);
     exit when not exists (select 1 from public.families where linking_code = code);
   end loop;
   return code;
 end;
 $$;
 
--- Look up a family by its linking code. Security definer because a user who
--- is JOINING a family is not a member yet, so RLS would hide the row. This
--- only ever returns the family's id — nothing else about the family leaks.
+-- Serialize all mutations within one family (deadlock/race guard).
+-- Taken first in every family-scoped RPC; released at transaction end.
+create or replace function public.dada_family_lock(p_family_id uuid)
+returns void
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+begin
+  if p_family_id is not null then
+    perform pg_advisory_xact_lock(hashtextextended(p_family_id::text, 0));
+  end if;
+end;
+$$;
+
+-- The caller's profile row, or raise. p_active_only also requires at
+-- least one ACTIVE membership (pending members get nothing but their
+-- own profile/membership).
+create or replace function public.dada_my_profile(p_active_only boolean)
+returns public.profiles
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  prof public.profiles;
+begin
+  if auth.uid() is null then
+    raise exception 'You are signed out.';
+  end if;
+  select * into prof from public.profiles where id = auth.uid();
+  if not found then
+    raise exception 'Finish setting up your account first.';
+  end if;
+  if p_active_only and not exists (
+    select 1 from public.memberships
+    where user_id = prof.id and link_status = 'active'
+  ) then
+    raise exception 'This account still needs to be confirmed by the family.';
+  end if;
+  return prof;
+end;
+$$;
+
+-- THE membership gate every family-scoped RPC goes through.
+--   p_family_id given: the caller must hold an ACTIVE membership in that
+--     family with one of p_roles, or this raises.
+--   p_family_id null: resolves the caller's PRIMARY membership — the
+--     earliest-created active membership with one of p_roles (the
+--     single-family back-compat path for older clients).
+-- Takes the family lock before re-reading the membership, so a removal
+-- racing this call cannot leave the caller acting on a family they just
+-- left (removal takes the same lock).
+create or replace function public.dada_resolve_membership(
+  p_family_id uuid, p_roles text[])
+returns public.memberships
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_family_id uuid;
+  m public.memberships;
+  i int;
+begin
+  if v_uid is null then
+    raise exception 'You are signed out.';
+  end if;
+  if not exists (select 1 from public.profiles where id = v_uid) then
+    raise exception 'Finish setting up your account first.';
+  end if;
+
+  if p_family_id is not null then
+    perform public.dada_family_lock(p_family_id);
+    select * into m from public.memberships
+    where user_id = v_uid and family_id = p_family_id;
+    if not found then
+      raise exception 'You are not a member of that family.';
+    end if;
+    if m.link_status <> 'active' then
+      raise exception 'This account still needs to be confirmed by the family.';
+    end if;
+    if not (m.role = any (p_roles)) then
+      if p_roles = array['parent'] then
+        raise exception 'Only the family admin can do that.';
+      elsif p_roles = array['child'] then
+        raise exception 'Only a child can do that.';
+      else
+        raise exception 'Only a grown-up can do that.';
+      end if;
+    end if;
+    return m;
+  end if;
+
+  -- Null family: pick the primary, lock it, then re-pick under the lock.
+  -- If the primary shifted (a membership change raced us), lock the new
+  -- family and re-verify; never act on a family we have not locked and
+  -- re-checked membership in.
+  for i in 1..10 loop
+    select family_id into v_family_id
+    from public.memberships
+    where user_id = v_uid and link_status = 'active'
+      and role = any (p_roles)
+    order by created_at, id
+    limit 1;
+    exit when v_family_id is null;
+    perform public.dada_family_lock(v_family_id);
+    select * into m
+    from public.memberships
+    where user_id = v_uid and link_status = 'active'
+      and role = any (p_roles)
+    order by created_at, id
+    limit 1;
+    if found and m.family_id = v_family_id then
+      return m;
+    end if;
+  end loop;
+  -- Primary kept shifting: lock wherever it landed and verify the
+  -- membership row itself under that lock before returning it.
+  select * into m
+  from public.memberships
+  where user_id = v_uid and link_status = 'active'
+    and role = any (p_roles)
+  order by created_at, id
+  limit 1;
+  if found then
+    v_family_id := m.family_id;
+    perform public.dada_family_lock(v_family_id);
+    select * into m from public.memberships
+    where user_id = v_uid and family_id = v_family_id
+      and link_status = 'active' and role = any (p_roles);
+    if found then
+      return m;
+    end if;
+  end if;
+  if exists (
+    select 1 from public.memberships
+    where user_id = v_uid and link_status = 'pending'
+      and role = any (p_roles)
+  ) then
+    raise exception 'This account still needs to be confirmed by the family.';
+  end if;
+  if p_roles = array['parent'] then
+    raise exception 'Only the family admin can do that.';
+  elsif p_roles = array['child'] then
+    raise exception 'Only a child can do that.';
+  else
+    raise exception 'Only a grown-up can do that.';
+  end if;
+end;
+$$;
+
+-- The child must be an ACTIVE child member of the given family.
+-- Returns the child's profile (identity) for convenience.
+create or replace function public.dada_require_family_child(
+  p_family_id uuid, p_child_id uuid)
+returns public.profiles
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  child public.profiles;
+begin
+  select p.* into child
+  from public.profiles p
+  join public.memberships m on m.user_id = p.id
+  where p.id = p_child_id and m.family_id = p_family_id
+    and m.role = 'child' and m.link_status = 'active';
+  if not found then
+    raise exception 'That child is not linked to your family.';
+  end if;
+  return child;
+end;
+$$;
+
+-- Keep the legacy profile columns mirrored to the person's primary
+-- membership (the membership matching the current legacy family if it
+-- still exists, else the earliest remaining one). Memberships stay
+-- authoritative; this is only so older clients keep reading sane values.
+create or replace function public.dada_sync_legacy_mirror(p_user_id uuid)
+returns void
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  prof public.profiles;
+  m public.memberships;
+begin
+  select * into prof from public.profiles where id = p_user_id;
+  if not found then
+    return;
+  end if;
+  -- Keep the current mirror while it is still an active membership;
+  -- otherwise prefer the earliest ACTIVE membership, else earliest
+  -- pending (a waiting screen should point at a real family if the
+  -- person is active anywhere).
+  select * into m from public.memberships
+  where user_id = p_user_id and family_id = prof.family_id
+    and link_status = 'active';
+  if not found then
+    select * into m from public.memberships
+    where user_id = p_user_id and link_status = 'active'
+    order by created_at, id
+    limit 1;
+  end if;
+  if not found then
+    select * into m from public.memberships
+    where user_id = p_user_id
+    order by created_at, id
+    limit 1;
+  end if;
+  if found then
+    update public.profiles
+      set family_id = m.family_id, role = m.role, link_status = m.link_status
+      where id = p_user_id
+        and (family_id is distinct from m.family_id
+             or role is distinct from m.role
+             or link_status is distinct from m.link_status);
+  else
+    update public.profiles set family_id = null
+      where id = p_user_id and family_id is not null;
+  end if;
+end;
+$$;
+
+create or replace function public.dada_default_family_name(p_display_name text)
+returns text
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select coalesce(
+    left(nullif(trim(coalesce(p_display_name, '')), ''), 71) || '''s family',
+    'My family');
+$$;
+
+-- Seed a brand-new family: full vault + the starter tasks/treats, owned
+-- by the founding admin (co-parent permissions).
+create or replace function public.dada_seed_family(
+  p_family_id uuid, p_creator uuid)
+returns void
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+begin
+  insert into public.family_state (family_id, vault, vault_cap)
+  values (p_family_id, 1000, 1000)
+  on conflict (family_id) do nothing;
+
+  insert into public.tasks
+    (family_id, name, icon, payout, daily_max, sort, created_by) values
+    (p_family_id, 'Clean up after yourself', '🧸', 2, 5, 0, p_creator),
+    (p_family_id, 'Make bed', '🛏️', 3, 1, 1, p_creator),
+    (p_family_id, 'Workbook page', '📚', 5, 7, 2, p_creator),
+    (p_family_id, 'Read a page', '📖', 3, 7, 3, p_creator),
+    (p_family_id, 'Help with laundry', '🧺', 3, 3, 4, p_creator),
+    (p_family_id, 'Pooper scoop', '💩', 10, 1, 5, p_creator),
+    (p_family_id, 'Wash dishes', '🍽️', 2, 3, 6, p_creator),
+    (p_family_id, 'Wipe table', '🧽', 2, 5, 7, p_creator),
+    (p_family_id, 'Wash hands', '🧼', 1, 10, 8, p_creator),
+    (p_family_id, 'Brush teeth AM', '☀️', 5, 1, 9, p_creator),
+    (p_family_id, 'Brush teeth PM', '🌙', 5, 1, 10, p_creator);
+
+  insert into public.spend_items
+    (family_id, name, icon, price, unit_label, max_qty, created_by) values
+    (p_family_id, 'Watch a movie', '🎬', 40, 'each', null, p_creator),
+    (p_family_id, 'Watch TV episode', '📺', 20, 'each', null, p_creator),
+    (p_family_id, 'iPad time', '📱', 1, 'per minute', 30, p_creator),
+    (p_family_id, 'Junk food', '🍟', 5, 'per serving', null, p_creator),
+    (p_family_id, 'Games', '🎮', 20, 'per 30 minutes', null, p_creator);
+end;
+$$;
+
+-- Join throttling, shared by the sign-up join and the additional-family
+-- join. begin() returns a refusal reason or null; the row lock it takes
+-- is held to transaction end. Wrong codes must RETURN (not raise) in the
+-- callers so the fail() counter commits.
+create or replace function public.dada_join_throttle_begin()
+returns text
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  att public.join_attempts;
+begin
+  insert into public.join_attempts (user_id) values (auth.uid())
+    on conflict (user_id) do nothing;
+  select * into att from public.join_attempts
+    where user_id = auth.uid() for update;
+  if att.locked_until is not null and att.locked_until > now() then
+    return 'Too many tries with that code — wait a while and try again, or ask a grown-up to check the code.';
+  end if;
+  if att.window_start < now() - interval '1 hour' then
+    update public.join_attempts
+      set attempts = 0, window_start = now(), locked_until = null
+      where user_id = auth.uid();
+  end if;
+  return null;
+end;
+$$;
+
+create or replace function public.dada_join_throttle_fail()
+returns void
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+begin
+  update public.join_attempts
+    set attempts = attempts + 1,
+        locked_until = case when attempts + 1 >= 10
+                            then now() + interval '1 hour' else null end
+    where user_id = auth.uid();
+end;
+$$;
+
+create or replace function public.dada_join_throttle_clear()
+returns void
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+begin
+  delete from public.join_attempts where user_id = auth.uid();
+end;
+$$;
+
+-- Client passes its local calendar day (family timezone). Allow a small
+-- window around the server date; refuse wild back/forward dating.
+create or replace function public.dada_check_day(p_day date)
+returns date
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+begin
+  if p_day is null or p_day < current_date - 2 or p_day > current_date + 2 then
+    raise exception 'That date looks off — check the device clock and try again.';
+  end if;
+  return p_day;
+end;
+$$;
+
+-- Policy helpers (granted to authenticated below; RLS needs EXECUTE).
+-- Security definer so policies can read memberships without recursing
+-- into memberships' own RLS.
+create or replace function public.dada_is_member(
+  p_family_id uuid, p_roles text[], p_active_only boolean)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.memberships
+    where user_id = auth.uid() and family_id = p_family_id
+      and role = any (p_roles)
+      and (not p_active_only or link_status = 'active')
+  );
+$$;
+
+-- The caller's ACTIVE role in a family, or null (not a member / pending).
+create or replace function public.dada_my_role(p_family_id uuid)
+returns text
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select role from public.memberships
+  where user_id = auth.uid() and family_id = p_family_id
+    and link_status = 'active';
+$$;
+
+-- True when the caller is an active grown-up in some family the given
+-- person belongs to (any status — grown-ups see pending link requests).
+create or replace function public.dada_can_see_profile(p_user_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.memberships m
+    join public.memberships mine on mine.family_id = m.family_id
+    where m.user_id = p_user_id
+      and mine.user_id = auth.uid()
+      and mine.link_status = 'active'
+      and mine.role in ('parent', 'coparent')
+  );
+$$;
+
+-- Legacy single-family helpers, redefined over memberships: "my family"
+-- is the primary (earliest-created) active membership's family.
+create or replace function public.dada_my_family_id()
+returns uuid
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select family_id from public.memberships
+  where user_id = auth.uid() and link_status = 'active'
+  order by created_at, id
+  limit 1;
+$$;
+
+create or replace function public.dada_is_parent()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.memberships
+    where user_id = auth.uid() and link_status = 'active'
+      and role in ('parent', 'coparent')
+  );
+$$;
+
+create or replace function public.dada_is_active_member()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.memberships
+    where user_id = auth.uid() and link_status = 'active'
+  );
+$$;
+
+-- True when p_child is an active child in a family where the caller is
+-- an active grown-up.
+create or replace function public.dada_child_in_my_family(p_child uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.memberships c
+    join public.memberships mine on mine.family_id = c.family_id
+    where c.user_id = p_child and c.role = 'child'
+      and c.link_status = 'active'
+      and mine.user_id = auth.uid() and mine.link_status = 'active'
+      and mine.role in ('parent', 'coparent')
+  );
+$$;
+
+create or replace function public.current_family_id()
+returns uuid
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select public.dada_my_family_id();
+$$;
+
+create or replace function public.is_family_child(p_child uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select public.dada_child_in_my_family(p_child);
+$$;
+
+-- Legacy code helpers: new codes are 8 chars. EXECUTE is revoked from
+-- clients at the end of this file (the join/create RPCs replace them);
+-- family_id_for_code as a client-callable oracle would bypass throttling.
+create or replace function public.generate_linking_code()
+returns text
+language sql
+volatile
+security definer
+set search_path = public, extensions
+as $$
+  select public.dada_unique_linking_code(8);
+$$;
+
 create or replace function public.family_id_for_code(p_code text)
 returns uuid
 language sql
@@ -189,42 +784,1717 @@ as $$
   select id from public.families where linking_code = upper(trim(p_code));
 $$;
 
--- The family of the currently signed-in user (null when they have no
--- profile yet). Security definer so policies can read profiles without
--- recursing into profiles' own RLS.
-create or replace function public.current_family_id()
-returns uuid
+-- ----------------------------------------------------------------------------
+-- Account RPCs
+-- ----------------------------------------------------------------------------
+
+-- Create a family + founding parent (admin) + seed lists, atomically.
+-- Sign-up path: the caller must not have a profile yet. p_name is the
+-- family name; null/blank defaults to "<display name>'s family".
+create or replace function public.dada_create_family(
+  p_display_name text, p_phone text, p_name text default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_code text;
+  v_family_id uuid;
+  v_name text := nullif(trim(coalesce(p_display_name, '')), '');
+  v_family_name text := nullif(trim(coalesce(p_name, '')), '');
+  v_email text;
+begin
+  if v_uid is null then
+    raise exception 'You are signed out.';
+  end if;
+  if exists (select 1 from public.profiles where id = v_uid) then
+    raise exception 'This account already belongs to a family.';
+  end if;
+  if v_name is null then
+    select email into v_email from auth.users where id = v_uid;
+    v_name := initcap(replace(replace(replace(
+      split_part(coalesce(v_email, 'grown-up'), '@', 1), '.', ' '), '_', ' '), '-', ' '));
+    if trim(v_name) = '' then v_name := 'Grown-up'; end if;
+  end if;
+  v_family_name := left(coalesce(v_family_name,
+    public.dada_default_family_name(v_name)), 80);
+
+  v_code := public.dada_unique_linking_code(8);
+  insert into public.families (linking_code, name) values (v_code, v_family_name)
+    returning id into v_family_id;
+
+  insert into public.profiles (id, family_id, role, display_name, phone, link_status)
+  values (v_uid, v_family_id, 'parent', left(v_name, 60),
+          nullif(left(trim(coalesce(p_phone, '')), 30), ''), 'active');
+  insert into public.memberships (family_id, user_id, role, link_status)
+  values (v_family_id, v_uid, 'parent', 'active');
+
+  perform public.dada_seed_family(v_family_id, v_uid);
+
+  return jsonb_build_object('ok', true, 'code', v_code,
+    'family_id', v_family_id, 'name', v_family_name);
+end;
+$$;
+
+-- Join a family by linking code (sign-up path: no profile yet). BOTH
+-- children and co-parents land pending: children need any grown-up's
+-- yes, co-parents the admin's. Wrong codes RETURN {ok:false} instead of
+-- raising, so the throttle counter commits.
+create or replace function public.dada_join_family(
+  p_code text, p_role text, p_display_name text, p_avatar text, p_phone text)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_family_id uuid;
+  v_name text := nullif(trim(coalesce(p_display_name, '')), '');
+  v_avatar text := nullif(trim(coalesce(p_avatar, '')), '');
+  v_reason text;
+  v_email text;
+begin
+  if v_uid is null then
+    raise exception 'You are signed out.';
+  end if;
+  if p_role not in ('coparent', 'child') then
+    raise exception 'That account type cannot join with a linking code.';
+  end if;
+  if exists (select 1 from public.profiles where id = v_uid) then
+    raise exception 'This account already belongs to a family.';
+  end if;
+  if v_avatar is not null and v_avatar not in
+    ('👸','🦸','🦄','🐶','🐱','🦊','🐼','🐯','🦁','🐸','🚀','🌟','🧒','👧','👦','🎨') then
+    v_avatar := null;
+  end if;
+  if p_role = 'child' then
+    if v_name is null then
+      raise exception 'Tell us your name first!';
+    end if;
+    if v_avatar is null then
+      v_avatar := '👸';
+    end if;
+  end if;
+
+  v_reason := public.dada_join_throttle_begin();
+  if v_reason is not null then
+    return jsonb_build_object('ok', false, 'reason', v_reason);
+  end if;
+
+  select id into v_family_id from public.families
+    where linking_code = upper(trim(coalesce(p_code, '')));
+  if v_family_id is null then
+    perform public.dada_join_throttle_fail();
+    return jsonb_build_object('ok', false,
+      'reason', 'That linking code doesn’t look right — check it and try again.');
+  end if;
+
+  if v_name is null then
+    select email into v_email from auth.users where id = v_uid;
+    v_name := initcap(replace(replace(replace(
+      split_part(coalesce(v_email, 'grown-up'), '@', 1), '.', ' '), '_', ' '), '-', ' '));
+    if trim(v_name) = '' then v_name := 'Grown-up'; end if;
+  end if;
+
+  perform public.dada_family_lock(v_family_id);
+  -- The code may have been rotated between lookup and lock; re-check it
+  -- now that rotation (same lock) cannot interleave.
+  if not exists (
+    select 1 from public.families
+    where id = v_family_id
+      and linking_code = upper(trim(coalesce(p_code, '')))
+  ) then
+    perform public.dada_join_throttle_fail();
+    return jsonb_build_object('ok', false,
+      'reason', 'That linking code doesn’t look right — check it and try again.');
+  end if;
+  insert into public.profiles (id, family_id, role, display_name, avatar, phone, link_status)
+  values (v_uid, v_family_id, p_role, left(v_name, 60), v_avatar,
+          nullif(left(trim(coalesce(p_phone, '')), 30), ''), 'pending');
+  insert into public.memberships (family_id, user_id, role, link_status)
+  values (v_family_id, v_uid, p_role, 'pending');
+
+  perform public.dada_join_throttle_clear();
+  return jsonb_build_object('ok', true, 'family_id', v_family_id,
+    'link_status', 'pending');
+end;
+$$;
+
+-- Create ANOTHER family as its admin (e.g. a co-parent here who runs her
+-- own household there). Requires a profile; refused when every
+-- membership the caller holds is as a child — a child account does not
+-- found families. A pending co-parent qualifies (founding your own
+-- family touches nobody else's). Seeds like sign-up create.
+create or replace function public.dada_create_additional_family(
+  p_name text default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  prof public.profiles;
+  v_code text;
+  v_family_id uuid;
+  v_family_name text := nullif(trim(coalesce(p_name, '')), '');
+begin
+  prof := public.dada_my_profile(false);
+  if exists (select 1 from public.memberships where user_id = prof.id)
+     and not exists (
+       select 1 from public.memberships
+       where user_id = prof.id and role in ('parent', 'coparent')) then
+    raise exception 'Only a grown-up can create a family.';
+  end if;
+  v_family_name := left(coalesce(v_family_name,
+    public.dada_default_family_name(prof.display_name)), 80);
+
+  v_code := public.dada_unique_linking_code(8);
+  insert into public.families (linking_code, name) values (v_code, v_family_name)
+    returning id into v_family_id;
+  insert into public.memberships (family_id, user_id, role, link_status)
+  values (v_family_id, prof.id, 'parent', 'active');
+  perform public.dada_seed_family(v_family_id, prof.id);
+  perform public.dada_sync_legacy_mirror(prof.id);
+
+  return jsonb_build_object('ok', true, 'family_id', v_family_id,
+    'linking_code', v_code, 'name', v_family_name);
+end;
+$$;
+
+-- Join ANOTHER family by linking code while signed in with a profile.
+-- Lands pending (children: any grown-up confirms; co-parents: the admin).
+-- The family name is NOT returned pre-approval. Duplicate memberships
+-- (active or already waiting) are refused.
+create or replace function public.dada_join_additional_family(
+  p_code text, p_role text)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  prof public.profiles;
+  v_family_id uuid;
+  v_reason text;
+  existing public.memberships;
+begin
+  prof := public.dada_my_profile(false);
+  if p_role not in ('coparent', 'child') then
+    raise exception 'That account type cannot join with a linking code.';
+  end if;
+
+  v_reason := public.dada_join_throttle_begin();
+  if v_reason is not null then
+    return jsonb_build_object('ok', false, 'reason', v_reason);
+  end if;
+
+  select id into v_family_id from public.families
+    where linking_code = upper(trim(coalesce(p_code, '')));
+  if v_family_id is null then
+    perform public.dada_join_throttle_fail();
+    return jsonb_build_object('ok', false,
+      'reason', 'That linking code doesn’t look right — check it and try again.');
+  end if;
+
+  perform public.dada_family_lock(v_family_id);
+  -- The code may have been rotated between lookup and lock; re-check it
+  -- now that rotation (same lock) cannot interleave.
+  if not exists (
+    select 1 from public.families
+    where id = v_family_id
+      and linking_code = upper(trim(coalesce(p_code, '')))
+  ) then
+    perform public.dada_join_throttle_fail();
+    return jsonb_build_object('ok', false,
+      'reason', 'That linking code doesn’t look right — check it and try again.');
+  end if;
+  select * into existing from public.memberships
+  where family_id = v_family_id and user_id = prof.id;
+  if found then
+    if existing.link_status = 'pending' then
+      raise exception 'You are already waiting for that family to confirm you.';
+    end if;
+    raise exception 'You already belong to that family.';
+  end if;
+
+  insert into public.memberships (family_id, user_id, role, link_status)
+  values (v_family_id, prof.id, p_role, 'pending');
+  perform public.dada_sync_legacy_mirror(prof.id);
+  perform public.dada_join_throttle_clear();
+  return jsonb_build_object('ok', true, 'family_id', v_family_id,
+    'role', p_role, 'link_status', 'pending');
+end;
+$$;
+
+-- The client's "my families" list, oldest membership first (the first
+-- active one is the primary). Name only once active; linking code only
+-- for active grown-ups — so a child can label pockets by family name
+-- without ever seeing a code, and a pending member learns neither.
+-- Signed out / no profile: empty array.
+create or replace function public.dada_my_memberships()
+returns jsonb
 language sql
 stable
 security definer
 set search_path = public
 as $$
-  select family_id from public.profiles where id = auth.uid();
+  select coalesce(jsonb_agg(
+    jsonb_build_object(
+      'family_id', m.family_id,
+      'name', case when m.link_status = 'active' then f.name end,
+      'role', m.role,
+      'link_status', m.link_status,
+      'pocket_label', m.pocket_label,
+      'linking_code', case
+        when m.link_status = 'active' and m.role in ('parent', 'coparent')
+        then f.linking_code end
+    ) order by m.created_at, m.id), '[]'::jsonb)
+  from public.memberships m
+  join public.families f on f.id = m.family_id
+  where m.user_id = auth.uid();
 $$;
 
--- True when p_child belongs to the signed-in user's family.
-create or replace function public.is_family_child(p_child uuid)
-returns boolean
-language sql
-stable
+-- Rename a family (admin only). Null family = primary admin family.
+create or replace function public.dada_rename_family(
+  p_family_id uuid, p_name text)
+returns jsonb
+language plpgsql
+volatile
 security definer
 set search_path = public
 as $$
-  select exists (
-    select 1 from public.profiles
-    where id = p_child and family_id = public.current_family_id()
-  );
+declare
+  me public.memberships;
+  v_name text := nullif(trim(coalesce(p_name, '')), '');
+begin
+  me := public.dada_resolve_membership(p_family_id, array['parent']);
+  if v_name is null or length(v_name) > 80 then
+    raise exception 'Give the family a name (up to 80 characters).';
+  end if;
+  update public.families set name = v_name where id = me.family_id;
+  return jsonb_build_object('ok', true, 'family_id', me.family_id,
+    'name', v_name);
+end;
+$$;
+
+-- A child labels their own pocket in one family ("Dad's house").
+-- Empty/blank clears back to the family name.
+create or replace function public.dada_set_pocket_label(
+  p_family_id uuid, p_label text)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  me public.memberships;
+  v_label text := nullif(trim(coalesce(p_label, '')), '');
+begin
+  me := public.dada_resolve_membership(p_family_id, array['child']);
+  if v_label is not null and length(v_label) > 40 then
+    raise exception 'That label is a bit long — 40 characters max.';
+  end if;
+  update public.memberships set pocket_label = v_label where id = me.id;
+  return jsonb_build_object('ok', true, 'family_id', me.family_id,
+    'pocket_label', v_label);
+end;
+$$;
+
+-- Confirm a pending member. Children: any active grown-up of that family
+-- may approve. Co-parents: ONLY that family's admin, so a leaked
+-- linking code can never quietly add another grown-up.
+create or replace function public.dada_confirm_member(
+  p_member_id uuid, p_family_id uuid default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  me public.memberships;
+  target public.memberships;
+begin
+  me := public.dada_resolve_membership(p_family_id,
+    array['parent', 'coparent']);
+  select * into target from public.memberships
+    where user_id = p_member_id and family_id = me.family_id
+      and role in ('child', 'coparent') and link_status = 'pending'
+    for update;
+  if not found then
+    raise exception 'That link request is no longer waiting.';
+  end if;
+  if target.role = 'coparent' and me.role <> 'parent' then
+    raise exception 'Only the family admin can approve a co-parent.';
+  end if;
+  update public.memberships set link_status = 'active' where id = target.id;
+  if target.role = 'child' then
+    insert into public.child_state (family_id, child_id, balance)
+    values (me.family_id, p_member_id, 0)
+    on conflict (family_id, child_id) do nothing;
+  end if;
+  perform public.dada_sync_legacy_mirror(p_member_id);
+  return jsonb_build_object('ok', true, 'role', target.role,
+    'family_id', me.family_id);
+end;
+$$;
+
+-- Decline a pending member: the membership goes. If it was their only
+-- one, the profile goes too (the auth account remains and would need
+-- the linking code again to re-apply, plus another yes); their other
+-- families, if any, are untouched.
+create or replace function public.dada_decline_member(
+  p_member_id uuid, p_family_id uuid default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  me public.memberships;
+  target public.memberships;
+begin
+  me := public.dada_resolve_membership(p_family_id,
+    array['parent', 'coparent']);
+  select * into target from public.memberships
+    where user_id = p_member_id and family_id = me.family_id
+      and role in ('child', 'coparent') and link_status = 'pending'
+    for update;
+  if not found then
+    raise exception 'That link request is no longer waiting.';
+  end if;
+  if target.role = 'coparent' and me.role <> 'parent' then
+    raise exception 'Only the family admin can decline a co-parent.';
+  end if;
+  if target.role = 'child' then
+    -- Same pocket cleanup as removal (Bucks back to the vault), minus
+    -- any account deletion: a declined child may re-apply.
+    perform public.dada_cleanup_child_pocket(me.family_id, p_member_id);
+  end if;
+  delete from public.memberships where id = target.id;
+  if not exists (
+    select 1 from public.memberships where user_id = p_member_id
+  ) then
+    delete from public.profiles where id = p_member_id;
+  else
+    perform public.dada_sync_legacy_mirror(p_member_id);
+  end if;
+  return jsonb_build_object('ok', true, 'role', target.role,
+    'family_id', me.family_id);
+end;
+$$;
+
+-- Back-compat child-only wrappers (older client builds).
+create or replace function public.dada_confirm_child(
+  p_child_id uuid, p_family_id uuid default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+begin
+  -- Resolve the caller first: a non-grown-up learns nothing about
+  -- whether that child/link request exists.
+  perform public.dada_resolve_membership(p_family_id,
+    array['parent', 'coparent']);
+  if not exists (
+    select 1 from public.memberships
+    where user_id = p_child_id and role = 'child'
+      and (p_family_id is null or family_id = p_family_id)
+  ) then
+    raise exception 'That link request is no longer waiting.';
+  end if;
+  return public.dada_confirm_member(p_child_id, p_family_id);
+end;
+$$;
+
+create or replace function public.dada_decline_child(
+  p_child_id uuid, p_family_id uuid default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+begin
+  -- Resolve the caller first: a non-grown-up learns nothing about
+  -- whether that child/link request exists.
+  perform public.dada_resolve_membership(p_family_id,
+    array['parent', 'coparent']);
+  if not exists (
+    select 1 from public.memberships
+    where user_id = p_child_id and role = 'child'
+      and (p_family_id is null or family_id = p_family_id)
+  ) then
+    raise exception 'That link request is no longer waiting.';
+  end if;
+  return public.dada_decline_member(p_child_id, p_family_id);
+end;
+$$;
+
+create or replace function public.dada_rotate_linking_code(
+  p_family_id uuid default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  me public.memberships;
+  v_code text;
+begin
+  me := public.dada_resolve_membership(p_family_id,
+    array['parent', 'coparent']);
+  v_code := public.dada_unique_linking_code(8);
+  update public.families set linking_code = v_code where id = me.family_id;
+  return jsonb_build_object('ok', true, 'code', v_code,
+    'family_id', me.family_id);
+end;
+$$;
+
+-- Return a child's pocket Bucks to the family vault and delete the
+-- pocket/daily/progress/pending-request rows in that family. Shared by
+-- removal and decline; resolved requests + history stay. Caller holds
+-- the family lock.
+create or replace function public.dada_cleanup_child_pocket(
+  p_family_id uuid, p_child_id uuid)
+returns void
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  cs public.child_state;
+begin
+  perform 1 from public.family_state
+    where family_id = p_family_id for update;
+  select * into cs from public.child_state
+    where family_id = p_family_id and child_id = p_child_id for update;
+  if found and (cs.balance + cs.savings) > 0 then
+    update public.family_state
+      set vault = vault + cs.balance + cs.savings
+      where family_id = p_family_id;
+  end if;
+  delete from public.spend_requests
+    where family_id = p_family_id and child_id = p_child_id
+      and status = 'pending';
+  delete from public.task_progress
+    where family_id = p_family_id and child_id = p_child_id;
+  delete from public.daily_state
+    where family_id = p_family_id and child_id = p_child_id;
+  delete from public.child_state
+    where family_id = p_family_id and child_id = p_child_id;
+end;
+$$;
+
+-- Remove a member from ONE family.
+--   * Child: any active grown-up of the family. Their pocket Bucks
+--     (spend + savings) return to that family's vault; pocket, daily/
+--     strike state, task progress and pending spend requests in that
+--     family are deleted. Resolved requests + transaction history stay
+--     as family history while the account exists.
+--   * Co-parent: the family ADMIN only (e.g. a stranger accepted by
+--     mistake through a leaked code). Their tasks/treats become
+--     admin-owned.
+--   * The admin cannot be removed; self-removal is refused (that is
+--     dada_delete_my_account's job, with its guards).
+-- If the person has no other memberships, the whole account is deleted
+-- (auth row cascades profile + remaining rows) so they cannot sign back
+-- in or re-apply without the code AND a fresh yes; otherwise only this
+-- membership goes. Returns {ok, family_id, role, removed_account}.
+create or replace function public.dada_remove_member(
+  p_family_id uuid, p_user_id uuid)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  me public.memberships;
+  target public.memberships;
+  v_removed_account boolean;
+begin
+  me := public.dada_resolve_membership(p_family_id,
+    array['parent', 'coparent']);
+  if p_user_id = auth.uid() then
+    raise exception 'You cannot remove yourself here — use Delete my account in Settings.';
+  end if;
+  select * into target from public.memberships
+    where family_id = me.family_id and user_id = p_user_id
+    for update;
+  if not found then
+    raise exception 'That person is not linked to this family.';
+  end if;
+  if target.role = 'parent' then
+    raise exception 'The family admin cannot be removed.';
+  end if;
+  if target.role = 'coparent' and me.role <> 'parent' then
+    raise exception 'Only the family admin can remove a co-parent.';
+  end if;
+
+  if target.role = 'child' then
+    perform public.dada_cleanup_child_pocket(me.family_id, p_user_id);
+  end if;
+
+  if target.role = 'coparent' then
+    update public.tasks set created_by = null
+      where family_id = me.family_id and created_by = p_user_id;
+    update public.spend_items set created_by = null
+      where family_id = me.family_id and created_by = p_user_id;
+  end if;
+
+  delete from public.memberships where id = target.id;
+  if not exists (
+    select 1 from public.memberships where user_id = p_user_id
+  ) then
+    delete from public.profiles where id = p_user_id;
+    delete from auth.users where id = p_user_id;
+    v_removed_account := true;
+  else
+    perform public.dada_sync_legacy_mirror(p_user_id);
+    v_removed_account := false;
+  end if;
+  return jsonb_build_object('ok', true, 'family_id', me.family_id,
+    'role', target.role, 'removed_account', v_removed_account);
+end;
+$$;
+
+-- Grown-up removes a child from a family (wrapper over dada_remove_member;
+-- the child's account itself is deleted only if this was their last
+-- family — see removed_account in the result).
+create or replace function public.dada_delete_child_account(
+  p_child_id uuid, p_family_id uuid default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  me public.memberships;
+begin
+  me := public.dada_resolve_membership(p_family_id,
+    array['parent', 'coparent']);
+  if not exists (
+    select 1 from public.memberships
+    where family_id = me.family_id and user_id = p_child_id
+      and role = 'child'
+  ) then
+    raise exception 'That child is not linked to your family.';
+  end if;
+  return public.dada_remove_member(me.family_id, p_child_id);
+end;
+$$;
+
+-- Family ADMIN removes a co-parent from a family (wrapper over
+-- dada_remove_member). Client then offers to rotate the linking code,
+-- which they knew.
+create or replace function public.dada_remove_coparent(
+  p_member_id uuid, p_family_id uuid default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  me public.memberships;
+begin
+  me := public.dada_resolve_membership(p_family_id,
+    array['parent', 'coparent']);
+  if p_member_id = auth.uid() then
+    raise exception 'You cannot remove your own admin account here.';
+  end if;
+  if not exists (
+    select 1 from public.memberships
+    where family_id = me.family_id and user_id = p_member_id
+      and role = 'coparent'
+  ) then
+    raise exception 'That co-parent is not linked to your family.';
+  end if;
+  return public.dada_remove_member(me.family_id, p_member_id);
+end;
+$$;
+
+-- Delete the caller's own account, across ALL their families.
+--   * Admin of a family with other members: refused (whole-family
+--     deletion is a separate product decision, not a silent side effect).
+--   * Only grown-up where children are linked, in any family: refused.
+--   * Otherwise: child pockets' Bucks return to their vaults, families
+--     where the caller was the sole member are deleted, and the auth
+--     account goes (cascading profile, memberships and child rows).
+create or replace function public.dada_delete_my_account()
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  prof public.profiles;
+  r record;
+begin
+  if auth.uid() is null then
+    raise exception 'You are signed out.';
+  end if;
+  select * into prof from public.profiles where id = auth.uid();
+  if not found then
+    -- Orphaned auth account (declined/interrupted onboarding): just go.
+    delete from auth.users where id = auth.uid();
+    return jsonb_build_object('ok', true);
+  end if;
+
+  -- Lock every family the caller belongs to, in a stable order.
+  for r in
+    select family_id from public.memberships
+    where user_id = prof.id order by family_id
+  loop
+    perform public.dada_family_lock(r.family_id);
+  end loop;
+
+  if exists (
+    select 1
+    from public.memberships mine
+    join public.memberships other
+      on other.family_id = mine.family_id and other.user_id <> prof.id
+    where mine.user_id = prof.id and mine.role = 'parent'
+      and mine.link_status = 'active'
+  ) then
+    raise exception 'Other family members are still linked. Remove them first, or keep this account — deleting the whole family is not something this button does.';
+  end if;
+  if exists (
+    select 1 from public.memberships mine
+    where mine.user_id = prof.id and mine.link_status = 'active'
+      and mine.role in ('parent', 'coparent')
+      and exists (
+        select 1 from public.memberships c
+        where c.family_id = mine.family_id and c.role = 'child')
+      and not exists (
+        select 1 from public.memberships g
+        where g.family_id = mine.family_id and g.user_id <> prof.id
+          and g.link_status = 'active'
+          and g.role in ('parent', 'coparent'))
+  ) then
+    raise exception 'You are the only grown-up linked to your kids, so this account cannot be deleted yet.';
+  end if;
+
+  -- Return every child pocket's Bucks to its own family's vault.
+  update public.family_state fs
+    set vault = vault + cs.balance + cs.savings
+    from public.child_state cs
+    where cs.family_id = fs.family_id and cs.child_id = prof.id;
+
+  -- Families where the caller was the sole member go with the account.
+  delete from public.families f
+  where exists (
+      select 1 from public.memberships m
+      where m.family_id = f.id and m.user_id = prof.id)
+    and not exists (
+      select 1 from public.memberships m2
+      where m2.family_id = f.id and m2.user_id <> prof.id);
+
+  delete from public.profiles where id = prof.id;
+  delete from auth.users where id = prof.id;  -- cascades any remaining rows
+  return jsonb_build_object('ok', true);
+end;
 $$;
 
 -- ----------------------------------------------------------------------------
--- Row Level Security
+-- Economy RPCs (single transactions, row locks, server-side role checks)
+-- Every one is scoped to ONE family: p_family_id, or the caller's
+-- primary membership when null. Lock order where both are needed:
+-- family_state, then child_state.
 -- ----------------------------------------------------------------------------
--- Every policy is `to authenticated` and family-scoped: a signed-in user can
--- only ever see or change rows belonging to their own family. (Anonymous
--- users get nothing at all.)
 
+create or replace function public.dada_apply_interest(
+  p_child_id uuid, p_today date, p_family_id uuid default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  me public.memberships;
+  cs public.child_state;
+  v_vault int;
+  v_days int;
+  v_savings int;
+  v_paid int := 0;
+  v_pay int;
+  i int;
+begin
+  me := public.dada_resolve_membership(p_family_id,
+    array['parent', 'coparent', 'child']);
+  if me.role = 'child' then
+    if p_child_id <> me.user_id then
+      raise exception 'You can only check your own savings.';
+    end if;
+  else
+    perform public.dada_require_family_child(me.family_id, p_child_id);
+  end if;
+  p_today := public.dada_check_day(p_today);
+
+  select vault into v_vault from public.family_state
+    where family_id = me.family_id for update;
+  if not found then
+    return jsonb_build_object('ok', true, 'paid', 0);
+  end if;
+  select * into cs from public.child_state
+    where family_id = me.family_id and child_id = p_child_id for update;
+  if not found then
+    return jsonb_build_object('ok', true, 'paid', 0);
+  end if;
+  if cs.interest_through is null then
+    update public.child_state set interest_through = p_today
+      where family_id = me.family_id and child_id = p_child_id;
+    return jsonb_build_object('ok', true, 'paid', 0);
+  end if;
+  v_days := least(p_today - cs.interest_through, 366);
+  if v_days <= 0 then
+    return jsonb_build_object('ok', true, 'paid', 0);
+  end if;
+
+  v_savings := cs.savings;
+  for i in 1..v_days loop
+    v_pay := least(v_savings / 100, v_vault);  -- int division = floor for >= 0
+    exit when v_pay <= 0;
+    v_savings := v_savings + v_pay;
+    v_vault := v_vault - v_pay;
+    v_paid := v_paid + v_pay;
+  end loop;
+
+  update public.child_state
+    set savings = v_savings, interest_through = p_today
+    where family_id = me.family_id and child_id = p_child_id;
+  if v_paid > 0 then
+    update public.family_state set vault = v_vault
+      where family_id = me.family_id;
+    insert into public.transactions (family_id, child_id, amount, label)
+    values (me.family_id, p_child_id, v_paid, 'Savings interest 🌱');
+  end if;
+  return jsonb_build_object('ok', true, 'paid', v_paid);
+end;
+$$;
+
+create or replace function public.dada_move_savings(
+  p_child_id uuid, p_amount int, p_direction text,
+  p_family_id uuid default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  me public.memberships;
+  cs public.child_state;
+begin
+  me := public.dada_resolve_membership(p_family_id,
+    array['parent', 'coparent', 'child']);
+  if me.role = 'child' then
+    if p_child_id <> me.user_id then
+      raise exception 'You can only move your own Bucks.';
+    end if;
+  else
+    perform public.dada_require_family_child(me.family_id, p_child_id);
+  end if;
+  if p_amount is null or p_amount <= 0 then
+    raise exception 'Pick how many Bucks first!';
+  end if;
+  if p_direction not in ('in', 'out') then
+    raise exception 'That savings move does not make sense.';
+  end if;
+  select * into cs from public.child_state
+    where family_id = me.family_id and child_id = p_child_id for update;
+  if not found then
+    raise exception 'That savings account is not open yet.';
+  end if;
+  if exists (select 1 from public.spend_requests
+             where family_id = me.family_id and child_id = p_child_id
+               and status = 'pending') then
+    raise exception 'Wait until a grown-up answers your spend request first!';
+  end if;
+  if p_direction = 'in' then
+    if p_amount > cs.balance then
+      raise exception 'You only have % Bucks to save.', cs.balance;
+    end if;
+    update public.child_state
+      set balance = balance - p_amount,
+          savings = savings + p_amount,
+          interest_through = coalesce(interest_through, current_date)
+      where family_id = me.family_id and child_id = p_child_id;
+    insert into public.transactions (family_id, child_id, amount, label)
+    values (me.family_id, p_child_id, -p_amount, 'Put into savings 🐷');
+  else
+    if p_amount > cs.savings then
+      raise exception 'You only have % Bucks in savings.', cs.savings;
+    end if;
+    update public.child_state
+      set balance = balance + p_amount, savings = savings - p_amount
+      where family_id = me.family_id and child_id = p_child_id;
+    insert into public.transactions (family_id, child_id, amount, label)
+    values (me.family_id, p_child_id, p_amount, 'Took out of savings 🐷');
+  end if;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+create or replace function public.dada_earn(
+  p_child_id uuid, p_task_id uuid, p_day date,
+  p_family_id uuid default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  me public.memberships;
+  task public.tasks;
+  daily public.daily_state;
+  v_count int;
+  v_vault int;
+begin
+  me := public.dada_resolve_membership(p_family_id,
+    array['parent', 'coparent']);
+  perform public.dada_require_family_child(me.family_id, p_child_id);
+  p_day := public.dada_check_day(p_day);
+
+  select * into task from public.tasks
+    where id = p_task_id and family_id = me.family_id and active;
+  if not found then
+    raise exception 'Task not found.';
+  end if;
+
+  insert into public.daily_state (family_id, child_id, day)
+    values (me.family_id, p_child_id, p_day)
+    on conflict (family_id, child_id, day) do nothing;
+  select * into daily from public.daily_state
+    where family_id = me.family_id and child_id = p_child_id
+      and day = p_day for update;
+  if daily.forfeited or daily.strikes >= 3 then
+    raise exception 'No more earning today — 3 strikes. A grown-up can reset strikes.';
+  end if;
+
+  insert into public.task_progress (family_id, child_id, task_id, day, count)
+    values (me.family_id, p_child_id, p_task_id, p_day, 0)
+    on conflict (family_id, child_id, task_id, day) do nothing;
+  select count into v_count from public.task_progress
+    where family_id = me.family_id and child_id = p_child_id
+      and task_id = p_task_id and day = p_day for update;
+  if v_count >= task.daily_max then
+    raise exception 'All done for today! 🎉';
+  end if;
+
+  select vault into v_vault from public.family_state
+    where family_id = me.family_id for update;
+  if not found then
+    raise exception 'The vault is not set up yet.';
+  end if;
+  if v_vault < task.payout then
+    raise exception 'The vault is empty!';
+  end if;
+  perform 1 from public.child_state
+    where family_id = me.family_id and child_id = p_child_id for update;
+  if not found then
+    raise exception 'That child''s stash is not open yet.';
+  end if;
+
+  update public.task_progress set count = v_count + 1
+    where family_id = me.family_id and child_id = p_child_id
+      and task_id = p_task_id and day = p_day;
+  update public.family_state set vault = vault - task.payout
+    where family_id = me.family_id;
+  update public.child_state set balance = balance + task.payout
+    where family_id = me.family_id and child_id = p_child_id;
+  update public.daily_state set earned_today = earned_today + task.payout
+    where family_id = me.family_id and child_id = p_child_id and day = p_day;
+  insert into public.transactions (family_id, child_id, amount, label)
+  values (me.family_id, p_child_id, task.payout, task.name);
+  return jsonb_build_object('ok', true, 'payout', task.payout);
+end;
+$$;
+
+create or replace function public.dada_unearn(
+  p_child_id uuid, p_task_id uuid, p_day date,
+  p_family_id uuid default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  me public.memberships;
+  task public.tasks;
+  v_count int;
+  v_balance int;
+begin
+  me := public.dada_resolve_membership(p_family_id,
+    array['parent', 'coparent']);
+  perform public.dada_require_family_child(me.family_id, p_child_id);
+  p_day := public.dada_check_day(p_day);
+
+  select * into task from public.tasks
+    where id = p_task_id and family_id = me.family_id and active;
+  if not found then
+    raise exception 'Task not found.';
+  end if;
+
+  if exists (select 1 from public.daily_state
+             where family_id = me.family_id and child_id = p_child_id
+               and day = p_day and forfeited) then
+    raise exception 'Today’s earnings were already forfeited — nothing to undo.';
+  end if;
+  select count into v_count from public.task_progress
+    where family_id = me.family_id and child_id = p_child_id
+      and task_id = p_task_id and day = p_day for update;
+  if not found or v_count <= 0 then
+    raise exception 'Nothing to undo.';
+  end if;
+
+  perform 1 from public.family_state
+    where family_id = me.family_id for update;
+  select balance into v_balance from public.child_state
+    where family_id = me.family_id and child_id = p_child_id for update;
+  if not found or v_balance < task.payout then
+    raise exception 'Those Bucks were already spent — cannot undo.';
+  end if;
+
+  update public.task_progress set count = v_count - 1
+    where family_id = me.family_id and child_id = p_child_id
+      and task_id = p_task_id and day = p_day;
+  update public.family_state set vault = vault + task.payout
+    where family_id = me.family_id;
+  update public.child_state set balance = balance - task.payout
+    where family_id = me.family_id and child_id = p_child_id;
+  insert into public.daily_state (family_id, child_id, day, earned_today)
+    values (me.family_id, p_child_id, p_day, 0)
+    on conflict (family_id, child_id, day) do update
+      set earned_today = greatest(0, public.daily_state.earned_today - task.payout);
+  insert into public.transactions (family_id, child_id, amount, label)
+  values (me.family_id, p_child_id, -task.payout, 'Undo: ' || task.name);
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+create or replace function public.dada_add_strike(
+  p_child_id uuid, p_day date, p_family_id uuid default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  me public.memberships;
+  daily public.daily_state;
+  v_forfeited int := 0;
+  v_balance int;
+begin
+  me := public.dada_resolve_membership(p_family_id,
+    array['parent', 'coparent']);
+  perform public.dada_require_family_child(me.family_id, p_child_id);
+  p_day := public.dada_check_day(p_day);
+
+  insert into public.daily_state (family_id, child_id, day)
+    values (me.family_id, p_child_id, p_day)
+    on conflict (family_id, child_id, day) do nothing;
+  select * into daily from public.daily_state
+    where family_id = me.family_id and child_id = p_child_id
+      and day = p_day for update;
+  if daily.strikes >= 3 then
+    raise exception 'Already at 3 strikes today.';
+  end if;
+  daily.strikes := daily.strikes + 1;
+
+  if daily.strikes >= 3 and not daily.forfeited then
+    perform 1 from public.family_state
+      where family_id = me.family_id for update;
+    select balance into v_balance from public.child_state
+      where family_id = me.family_id and child_id = p_child_id for update;
+    v_forfeited := least(daily.earned_today, coalesce(v_balance, 0));
+    if v_forfeited > 0 then
+      update public.child_state set balance = balance - v_forfeited
+        where family_id = me.family_id and child_id = p_child_id;
+      update public.family_state set vault = vault + v_forfeited
+        where family_id = me.family_id;
+      insert into public.transactions (family_id, child_id, amount, label)
+      values (me.family_id, p_child_id, -v_forfeited,
+              'Strike 3 — today''s earnings forfeited');
+    end if;
+    daily.forfeited := true;
+  end if;
+
+  update public.daily_state
+    set strikes = daily.strikes, forfeited = daily.forfeited,
+        earned_today = greatest(0, daily.earned_today - v_forfeited)
+    where family_id = me.family_id and child_id = p_child_id and day = p_day;
+  return jsonb_build_object('ok', true, 'strikes', daily.strikes,
+                            'forfeited_amount', v_forfeited);
+end;
+$$;
+
+create or replace function public.dada_reset_strikes(
+  p_child_id uuid, p_day date, p_family_id uuid default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  me public.memberships;
+begin
+  me := public.dada_resolve_membership(p_family_id,
+    array['parent', 'coparent']);
+  perform public.dada_require_family_child(me.family_id, p_child_id);
+  p_day := public.dada_check_day(p_day);
+  insert into public.daily_state (family_id, child_id, day, strikes, forfeited)
+    values (me.family_id, p_child_id, p_day, 0, false)
+    on conflict (family_id, child_id, day) do update
+      set strikes = 0, forfeited = false;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+-- Child checkout, from one pocket. Prices/names always come from
+-- spend_items, never the client.
+create or replace function public.dada_create_spend_request(
+  p_lines jsonb, p_family_id uuid default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  me public.memberships;
+  elem jsonb;
+  v_total bigint;
+  v_balance int;
+  v_request_id uuid;
+  v_agg_count int;
+  v_item_count int;
+begin
+  me := public.dada_resolve_membership(p_family_id, array['child']);
+  if p_lines is null or jsonb_typeof(p_lines) <> 'array'
+     or jsonb_array_length(p_lines) = 0 or jsonb_array_length(p_lines) > 50 then
+    raise exception 'Pick something first!';
+  end if;
+  for elem in select value from jsonb_array_elements(p_lines) loop
+    if coalesce(elem->>'item_id', '') !~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+       or coalesce(elem->>'qty', '') !~ '^[0-9]{1,6}$' then
+      raise exception 'That treat list does not look right — try again.';
+    end if;
+  end loop;
+
+  select balance into v_balance from public.child_state
+    where family_id = me.family_id and child_id = me.user_id for update;
+  if not found then
+    raise exception 'Your Bucks are not open yet.';
+  end if;
+  if exists (select 1 from public.spend_requests
+             where family_id = me.family_id and child_id = me.user_id
+               and status = 'pending') then
+    raise exception 'A request is already waiting for a grown-up!';
+  end if;
+
+  with agg as (
+    select (e->>'item_id')::uuid as item_id, sum((e->>'qty')::int) as qty
+    from jsonb_array_elements(p_lines) as e
+    group by 1
+  )
+  select count(*) into v_agg_count from agg;
+
+  with agg as (
+    select (e->>'item_id')::uuid as item_id, sum((e->>'qty')::int) as qty
+    from jsonb_array_elements(p_lines) as e
+    group by 1
+  )
+  select count(*), coalesce(sum(si.price * agg.qty), 0)
+    into v_item_count, v_total
+  from agg
+  join public.spend_items si
+    on si.id = agg.item_id and si.family_id = me.family_id
+  where agg.qty > 0 and (si.max_qty is null or agg.qty <= si.max_qty);
+
+  if v_item_count <> v_agg_count or v_total <= 0 then
+    raise exception 'One of those treats is not available, or over its max — check your list.';
+  end if;
+  if v_total > v_balance then
+    raise exception 'That costs % DB but you have % DB.', v_total, v_balance;
+  end if;
+
+  begin
+    insert into public.spend_requests (family_id, child_id, status)
+    values (me.family_id, me.user_id, 'pending')
+    returning id into v_request_id;
+  exception when unique_violation then
+    raise exception 'A request is already waiting for a grown-up!';
+  end;
+
+  insert into public.spend_request_lines (request_id, item_name, unit_price, qty)
+  select v_request_id, si.name, si.price, agg.qty
+  from (
+    select (e->>'item_id')::uuid as item_id, sum((e->>'qty')::int) as qty
+    from jsonb_array_elements(p_lines) as e
+    group by 1
+  ) agg
+  join public.spend_items si
+    on si.id = agg.item_id and si.family_id = me.family_id;
+
+  return jsonb_build_object('ok', true, 'total', v_total,
+    'request_id', v_request_id, 'family_id', me.family_id);
+end;
+$$;
+
+-- Approve/deny: the family comes from the request row; the caller must
+-- be an active grown-up THERE. A p_family_id that disagrees with the
+-- request, or a request in a family the caller is not a grown-up of,
+-- reads as "No pending request" (no existence leak across households).
+create or replace function public.dada_approve_request(
+  p_request_id uuid, p_family_id uuid default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  req public.spend_requests;
+  v_family_id uuid;
+  v_total bigint;
+  v_balance int;
+  line record;
+begin
+  if auth.uid() is null then
+    raise exception 'You are signed out.';
+  end if;
+  -- Lock the request's family FIRST, then re-read the request and
+  -- the caller's membership under that lock, so a removal/resolution
+  -- racing us cannot slip between check and act.
+  select family_id into v_family_id
+  from public.spend_requests where id = p_request_id;
+  if not found then
+    raise exception 'No pending request.';
+  end if;
+  perform public.dada_family_lock(v_family_id);
+  select * into req from public.spend_requests
+    where id = p_request_id for update;
+  if not found or req.status <> 'pending'
+     or (p_family_id is not null and p_family_id <> req.family_id)
+     or not exists (
+       select 1 from public.memberships
+       where user_id = auth.uid() and family_id = req.family_id
+         and link_status = 'active' and role in ('parent', 'coparent')) then
+    raise exception 'No pending request.';
+  end if;
+  perform public.dada_require_family_child(req.family_id, req.child_id);
+
+  select coalesce(sum(unit_price::bigint * qty), 0) into v_total
+    from public.spend_request_lines where request_id = p_request_id;
+  if v_total <= 0 then
+    raise exception 'That request has nothing in it.';
+  end if;
+
+  perform 1 from public.family_state
+    where family_id = req.family_id for update;
+  if not found then
+    raise exception 'The vault is not set up yet.';
+  end if;
+  select balance into v_balance from public.child_state
+    where family_id = req.family_id and child_id = req.child_id for update;
+  if not found or v_total > v_balance then
+    raise exception 'Balance changed — not enough Bucks to approve this.';
+  end if;
+
+  update public.child_state set balance = balance - v_total::int
+    where family_id = req.family_id and child_id = req.child_id;
+  update public.family_state set vault = vault + v_total::int
+    where family_id = req.family_id;
+  for line in
+    select item_name, unit_price, qty from public.spend_request_lines
+    where request_id = p_request_id order by id
+  loop
+    insert into public.transactions (family_id, child_id, amount, label)
+    values (req.family_id, req.child_id, -(line.unit_price * line.qty),
+            line.item_name || case when line.qty > 1 then ' ×' || line.qty else '' end);
+  end loop;
+  update public.spend_requests
+    set status = 'approved', resolved_at = now() where id = p_request_id;
+  return jsonb_build_object('ok', true, 'total', v_total,
+    'family_id', req.family_id);
+end;
+$$;
+
+create or replace function public.dada_deny_request(
+  p_request_id uuid, p_family_id uuid default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  req public.spend_requests;
+  v_family_id uuid;
+begin
+  if auth.uid() is null then
+    raise exception 'You are signed out.';
+  end if;
+  -- Lock the request's family FIRST, then re-read the request and
+  -- the caller's membership under that lock, so a removal/resolution
+  -- racing us cannot slip between check and act.
+  select family_id into v_family_id
+  from public.spend_requests where id = p_request_id;
+  if not found then
+    raise exception 'No pending request.';
+  end if;
+  perform public.dada_family_lock(v_family_id);
+  select * into req from public.spend_requests
+    where id = p_request_id for update;
+  if not found or req.status <> 'pending'
+     or (p_family_id is not null and p_family_id <> req.family_id)
+     or not exists (
+       select 1 from public.memberships
+       where user_id = auth.uid() and family_id = req.family_id
+         and link_status = 'active' and role in ('parent', 'coparent')) then
+    raise exception 'No pending request.';
+  end if;
+  update public.spend_requests
+    set status = 'denied', resolved_at = now() where id = p_request_id;
+  return jsonb_build_object('ok', true, 'family_id', req.family_id);
+end;
+$$;
+
+-- Catalog admin, per family. Grown-ups add their own tasks/treats
+-- (stamped with created_by); editing/deleting is creator-or-admin only,
+-- so a co-parent cannot change or delete what the admin set up. A NULL
+-- created_by (creator removed, or a row the backfill could not assign)
+-- counts as admin-owned.
+create or replace function public.dada_add_task(
+  p_name text, p_icon text, p_payout int, p_daily_max int,
+  p_family_id uuid default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  me public.memberships;
+  v_id uuid;
+  v_sort int;
+begin
+  me := public.dada_resolve_membership(p_family_id,
+    array['parent', 'coparent']);
+  if nullif(trim(coalesce(p_name, '')), '') is null
+     or p_payout is null or p_payout < 1 or p_payout > 100000
+     or p_daily_max is null or p_daily_max < 1 or p_daily_max > 1000 then
+    raise exception 'A task needs a name, payout and daily max.';
+  end if;
+  select count(*) into v_sort from public.tasks
+    where family_id = me.family_id and active;
+  insert into public.tasks
+    (family_id, name, icon, payout, daily_max, sort, created_by)
+  values (me.family_id, left(trim(p_name), 80),
+          left(coalesce(nullif(trim(coalesce(p_icon, '')), ''), '⭐'), 16),
+          p_payout, p_daily_max, v_sort, me.user_id)
+  returning id into v_id;
+  return jsonb_build_object('ok', true, 'id', v_id,
+    'family_id', me.family_id);
+end;
+$$;
+
+create or replace function public.dada_update_task(
+  p_id uuid, p_name text, p_icon text, p_payout int, p_daily_max int,
+  p_family_id uuid default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  me public.memberships;
+  v_created_by uuid;
+begin
+  me := public.dada_resolve_membership(p_family_id,
+    array['parent', 'coparent']);
+  if (p_payout is not null and (p_payout < 1 or p_payout > 100000))
+     or (p_daily_max is not null and (p_daily_max < 1 or p_daily_max > 1000)) then
+    raise exception 'That payout or daily max does not look right.';
+  end if;
+  select created_by into v_created_by from public.tasks
+    where id = p_id and family_id = me.family_id;
+  if not found then
+    raise exception 'Task not found.';
+  end if;
+  if me.role <> 'parent'
+     and (v_created_by is null or v_created_by <> me.user_id) then
+    raise exception 'Only the grown-up who made that task (or the family admin) can change or delete it — ask them, or add your own.';
+  end if;
+  update public.tasks set
+    name = coalesce(nullif(left(trim(coalesce(p_name, '')), 80), ''), name),
+    icon = coalesce(nullif(left(trim(coalesce(p_icon, '')), 16), ''), icon),
+    payout = coalesce(p_payout, payout),
+    daily_max = coalesce(p_daily_max, daily_max)
+  where id = p_id and family_id = me.family_id;
+  if not found then
+    raise exception 'Task not found.';
+  end if;
+  return jsonb_build_object('ok', true, 'family_id', me.family_id);
+end;
+$$;
+
+create or replace function public.dada_delete_task(
+  p_id uuid, p_family_id uuid default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  me public.memberships;
+  v_created_by uuid;
+begin
+  me := public.dada_resolve_membership(p_family_id,
+    array['parent', 'coparent']);
+  select created_by into v_created_by from public.tasks
+    where id = p_id and family_id = me.family_id;
+  if not found then
+    raise exception 'Task not found.';
+  end if;
+  if me.role <> 'parent'
+     and (v_created_by is null or v_created_by <> me.user_id) then
+    raise exception 'Only the grown-up who made that task (or the family admin) can change or delete it — ask them, or add your own.';
+  end if;
+  update public.tasks set active = false
+    where id = p_id and family_id = me.family_id;
+  if not found then
+    raise exception 'Task not found.';
+  end if;
+  return jsonb_build_object('ok', true, 'family_id', me.family_id);
+end;
+$$;
+
+create or replace function public.dada_add_spend_item(
+  p_name text, p_icon text, p_price int, p_unit_label text, p_max_qty int,
+  p_family_id uuid default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  me public.memberships;
+  v_id uuid;
+begin
+  me := public.dada_resolve_membership(p_family_id,
+    array['parent', 'coparent']);
+  if nullif(trim(coalesce(p_name, '')), '') is null
+     or p_price is null or p_price < 1 or p_price > 1000000
+     or (p_max_qty is not null and (p_max_qty < 1 or p_max_qty > 1000)) then
+    raise exception 'A treat needs a name and a price.';
+  end if;
+  insert into public.spend_items
+    (family_id, name, icon, price, unit_label, max_qty, created_by)
+  values (me.family_id, left(trim(p_name), 80),
+          left(coalesce(nullif(trim(coalesce(p_icon, '')), ''), '🎁'), 16),
+          p_price,
+          left(coalesce(nullif(trim(coalesce(p_unit_label, '')), ''), 'each'), 30),
+          p_max_qty, me.user_id)
+  returning id into v_id;
+  return jsonb_build_object('ok', true, 'id', v_id,
+    'family_id', me.family_id);
+end;
+$$;
+
+create or replace function public.dada_update_spend_item(
+  p_id uuid, p_name text, p_icon text, p_price int,
+  p_unit_label text, p_max_qty int, p_clear_max_qty boolean,
+  p_family_id uuid default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  me public.memberships;
+  v_created_by uuid;
+begin
+  me := public.dada_resolve_membership(p_family_id,
+    array['parent', 'coparent']);
+  if (p_price is not null and (p_price < 1 or p_price > 1000000))
+     or (p_max_qty is not null and (p_max_qty < 1 or p_max_qty > 1000)) then
+    raise exception 'That price or max quantity does not look right.';
+  end if;
+  select created_by into v_created_by from public.spend_items
+    where id = p_id and family_id = me.family_id;
+  if not found then
+    raise exception 'Treat not found.';
+  end if;
+  if me.role <> 'parent'
+     and (v_created_by is null or v_created_by <> me.user_id) then
+    raise exception 'Only the grown-up who made that treat (or the family admin) can change or delete it — ask them, or add your own.';
+  end if;
+  update public.spend_items set
+    name = coalesce(nullif(left(trim(coalesce(p_name, '')), 80), ''), name),
+    icon = coalesce(nullif(left(trim(coalesce(p_icon, '')), 16), ''), icon),
+    price = coalesce(p_price, price),
+    unit_label = coalesce(nullif(left(trim(coalesce(p_unit_label, '')), 30), ''), unit_label),
+    max_qty = case when coalesce(p_clear_max_qty, false) then null
+                   else coalesce(p_max_qty, max_qty) end
+  where id = p_id and family_id = me.family_id;
+  if not found then
+    raise exception 'Treat not found.';
+  end if;
+  return jsonb_build_object('ok', true, 'family_id', me.family_id);
+end;
+$$;
+
+create or replace function public.dada_delete_spend_item(
+  p_id uuid, p_family_id uuid default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  me public.memberships;
+  v_created_by uuid;
+begin
+  me := public.dada_resolve_membership(p_family_id,
+    array['parent', 'coparent']);
+  select created_by into v_created_by from public.spend_items
+    where id = p_id and family_id = me.family_id;
+  if not found then
+    raise exception 'Treat not found.';
+  end if;
+  if me.role <> 'parent'
+     and (v_created_by is null or v_created_by <> me.user_id) then
+    raise exception 'Only the grown-up who made that treat (or the family admin) can change or delete it — ask them, or add your own.';
+  end if;
+  delete from public.spend_items
+    where id = p_id and family_id = me.family_id;
+  if not found then
+    raise exception 'Treat not found.';
+  end if;
+  return jsonb_build_object('ok', true, 'family_id', me.family_id);
+end;
+$$;
+
+-- Vault max is ADMIN-ONLY per family: co-parents see it read-only.
+create or replace function public.dada_set_vault_cap(
+  p_new_cap int, p_family_id uuid default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  me public.memberships;
+  fs public.family_state;
+  v_out bigint;
+  v_new_vault int;
+begin
+  me := public.dada_resolve_membership(p_family_id, array['parent']);
+  if p_new_cap is null or p_new_cap < 1 or p_new_cap > 100000000 then
+    raise exception 'The vault max needs to be at least 1 DB.';
+  end if;
+  select * into fs from public.family_state
+    where family_id = me.family_id for update;
+  if not found then
+    raise exception 'The vault is not set up yet.';
+  end if;
+  select fs.vault + coalesce((
+    select sum(balance + savings) from public.child_state
+    where family_id = me.family_id), 0) into v_out;
+  if p_new_cap < v_out then
+    raise exception 'There are already % Bucks out there — the max can’t be lower than that.', v_out;
+  end if;
+  v_new_vault := fs.vault + (p_new_cap - v_out)::int;
+  update public.family_state
+    set vault = v_new_vault, vault_cap = p_new_cap
+    where family_id = me.family_id;
+  return jsonb_build_object('ok', true, 'vault', v_new_vault,
+    'cap', p_new_cap, 'family_id', me.family_id);
+end;
+$$;
+
+-- Reset Bucks & history is ADMIN-ONLY (it wipes that family's economy;
+-- other households' pockets are untouched).
+create or replace function public.dada_reset_economy(
+  p_family_id uuid default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  me public.memberships;
+  fs public.family_state;
+begin
+  me := public.dada_resolve_membership(p_family_id, array['parent']);
+  select * into fs from public.family_state
+    where family_id = me.family_id for update;
+  if not found then
+    raise exception 'The vault is not set up yet.';
+  end if;
+  delete from public.spend_requests where family_id = me.family_id;
+  delete from public.transactions where family_id = me.family_id;
+  delete from public.task_progress where family_id = me.family_id;
+  delete from public.daily_state where family_id = me.family_id;
+  update public.child_state
+    set balance = 0, savings = 0, interest_through = null
+    where family_id = me.family_id;
+  update public.family_state set vault = fs.vault_cap
+    where family_id = me.family_id;
+  return jsonb_build_object('ok', true, 'family_id', me.family_id);
+end;
+$$;
+
+-- ----------------------------------------------------------------------------
+-- Profile column guard: direct profile updates (own row only, per RLS)
+-- may change display_name / avatar / phone only. The legacy
+-- family_id/role/link_status mirror columns are RPC-maintained and
+-- cannot be forged directly. Security-definer RPCs run as the function
+-- owner, not as `authenticated`, so confirm/decline/remove still work;
+-- the SQL Editor (postgres) is likewise unaffected.
+-- ----------------------------------------------------------------------------
+-- NOTE: deliberately SECURITY INVOKER (the default): current_user is
+-- 'authenticated' for direct API updates, but the function owner inside
+-- security-definer RPCs, which is how the mirror sync stays allowed.
+create or replace function public.dada_guard_profile_update()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  if current_user = 'authenticated' then
+    if new.id is distinct from old.id
+       or new.family_id is distinct from old.family_id
+       or new.role is distinct from old.role
+       or new.link_status is distinct from old.link_status
+       or new.created_at is distinct from old.created_at then
+      raise exception 'That part of a profile cannot be changed directly.';
+    end if;
+    if new.display_name is distinct from old.display_name
+       and new.display_name is not null and length(new.display_name) > 60 then
+      raise exception 'That name is too long.';
+    end if;
+    if new.phone is distinct from old.phone
+       and new.phone is not null and length(new.phone) > 30 then
+      raise exception 'That phone number is too long.';
+    end if;
+    if new.avatar is distinct from old.avatar
+       and new.avatar is not null and new.avatar not in
+      ('👸','🦸','🦄','🐶','🐱','🦊','🐼','🐯','🦁','🐸','🚀','🌟','🧒','👧','👦','🎨') then
+      raise exception 'Pick one of the avatar pictures.';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists dada_guard_profile_update on public.profiles;
+create trigger dada_guard_profile_update
+  before update on public.profiles
+  for each row execute function public.dada_guard_profile_update();
+
+-- ----------------------------------------------------------------------------
+-- Constraints + indexes. CHECKs are NOT VALID: enforced on every new
+-- write, existing rows untouched. After confirming no legacy row breaks
+-- one, it can be validated later, e.g.:
+--   alter table public.daily_state validate constraint daily_state_strikes_range;
+-- ----------------------------------------------------------------------------
+drop index if exists public.spend_requests_one_pending_per_child;
+create unique index if not exists spend_requests_one_pending_per_family_child
+  on public.spend_requests (family_id, child_id) where status = 'pending';
+create index if not exists memberships_user_idx
+  on public.memberships (user_id, created_at);
+create index if not exists memberships_family_role_idx
+  on public.memberships (family_id, role, link_status);
+create index if not exists profiles_family_role_idx
+  on public.profiles (family_id, role, link_status);
+create index if not exists transactions_child_created_idx
+  on public.transactions (child_id, created_at desc);
+create index if not exists transactions_family_child_created_idx
+  on public.transactions (family_id, child_id, created_at desc);
+create index if not exists spend_requests_family_status_idx
+  on public.spend_requests (family_id, status);
+
+do $$
+declare
+  c record;
+begin
+  for c in
+    select * from (values
+      ('families', 'families_linking_code_format',
+       'linking_code ~ ''^[A-Z2-9]{6}$'' or linking_code ~ ''^[A-Z2-9]{8}$'''),
+      ('families', 'families_name_len',
+       'name is null or length(name) between 1 and 80'),
+      ('profiles', 'profiles_display_name_len',
+       'display_name is null or length(display_name) <= 60'),
+      ('profiles', 'profiles_phone_len',
+       'phone is null or length(phone) <= 30'),
+      ('family_state', 'family_state_vault_within_cap',
+       'vault <= vault_cap'),
+      ('tasks', 'tasks_name_len', 'length(name) between 1 and 80'),
+      ('tasks', 'tasks_payout_range', 'payout between 1 and 100000'),
+      ('tasks', 'tasks_daily_max_range', 'daily_max between 1 and 1000'),
+      ('spend_items', 'spend_items_name_len', 'length(name) between 1 and 80'),
+      ('spend_items', 'spend_items_price_range', 'price between 1 and 1000000'),
+      ('spend_items', 'spend_items_max_qty_range',
+       'max_qty is null or max_qty between 1 and 1000'),
+      ('task_progress', 'task_progress_count_range', 'count >= 0'),
+      ('daily_state', 'daily_state_strikes_range', 'strikes between 0 and 3'),
+      ('daily_state', 'daily_state_earned_range', 'earned_today >= 0'),
+      ('spend_request_lines', 'spend_request_lines_price_range', 'unit_price > 0'),
+      ('transactions', 'transactions_amount_nonzero', 'amount <> 0')
+    ) as t(tbl, con, expr)
+  loop
+    if not exists (
+      select 1 from pg_constraint
+      where conname = c.con and conrelid = ('public.' || c.tbl)::regclass
+    ) then
+      execute format('alter table public.%I add constraint %I check (%s) not valid',
+                     c.tbl, c.con, c.expr);
+    end if;
+  end loop;
+end $$;
+
+-- ----------------------------------------------------------------------------
+-- Row Level Security: drop the Dec 9 family-wide policies, install
+-- role-aware, per-family read policies. There are deliberately NO
+-- insert/delete policies and no update policies except own-profile: all
+-- other writes go through the RPCs above (which bypass RLS as security
+-- definer and do their own membership checks).
+-- ----------------------------------------------------------------------------
 alter table public.families            enable row level security;
 alter table public.profiles            enable row level security;
+alter table public.memberships         enable row level security;
 alter table public.family_state        enable row level security;
 alter table public.child_state         enable row level security;
 alter table public.tasks               enable row level security;
@@ -234,122 +2504,242 @@ alter table public.daily_state         enable row level security;
 alter table public.spend_requests      enable row level security;
 alter table public.spend_request_lines enable row level security;
 alter table public.transactions        enable row level security;
+alter table public.join_attempts       enable row level security;
 
--- families: members can read their own family; any signed-in user may create
--- one (a founding parent creates the family BEFORE their profile exists).
-create policy "families_select_own" on public.families
-  for select to authenticated
-  using (id = public.current_family_id());
-create policy "families_insert" on public.families
-  for insert to authenticated
-  with check (true);
+-- Drop EVERY existing policy on the app tables, whatever it is named
+-- (Dec 9 family-wide policies, a previous run of this file, or anything
+-- added by hand since) — the set below is the complete final set.
+do $$
+declare
+  r record;
+begin
+  for r in
+    select tablename, policyname from pg_policies
+    where schemaname = 'public' and tablename in (
+      'families', 'profiles', 'memberships', 'family_state',
+      'child_state', 'tasks', 'spend_items', 'task_progress',
+      'daily_state', 'spend_requests', 'spend_request_lines',
+      'transactions', 'join_attempts')
+  loop
+    execute format('drop policy %I on public.%I', r.policyname, r.tablename);
+  end loop;
+end $$;
 
--- profiles: read your own row, or any profile in your family (parents need
--- to see pending children to confirm them). Insert your own row only
--- (id must be you). Update/delete within your family (parent confirming or
--- declining a pending child; keeping it family-wide rather than parent-only
--- is a deliberate simplification — see README).
-create policy "profiles_select" on public.profiles
+-- Linking code lives on families: active grown-ups of that family only.
+-- Children get the family NAME via dada_my_memberships(), never this row.
+create policy "families_select_parent" on public.families
   for select to authenticated
-  using (id = auth.uid() or family_id = public.current_family_id());
-create policy "profiles_insert_own" on public.profiles
-  for insert to authenticated
-  with check (id = auth.uid());
-create policy "profiles_update" on public.profiles
+  using (public.dada_is_member(id, array['parent', 'coparent'], true));
+
+-- Own memberships always (incl. pending — the waiting screen); active
+-- grown-ups see every membership of their families (member list, link
+-- requests). Children see only their own rows.
+create policy "memberships_select" on public.memberships
+  for select to authenticated
+  using (user_id = auth.uid()
+         or public.dada_is_member(family_id,
+              array['parent', 'coparent'], true));
+
+-- Own profile always; active grown-ups see profiles of members (any
+-- status) of their families. Children never see other profiles, so
+-- phone numbers stay private; pending members see only themselves.
+create policy "profiles_select_own_or_parent" on public.profiles
+  for select to authenticated
+  using (id = auth.uid() or public.dada_can_see_profile(id));
+
+create policy "profiles_update_own" on public.profiles
   for update to authenticated
-  using (id = auth.uid() or family_id = public.current_family_id())
-  with check (id = auth.uid() or family_id = public.current_family_id());
-create policy "profiles_delete_family" on public.profiles
-  for delete to authenticated
-  using (family_id = public.current_family_id());
+  using (id = auth.uid())
+  with check (id = auth.uid());
 
--- family_state: one row per family, family members only. (Insert happens
--- right after the founding parent's profile exists, so current_family_id()
--- already resolves.)
-create policy "family_state_all" on public.family_state
-  for all to authenticated
-  using (family_id = public.current_family_id())
-  with check (family_id = public.current_family_id());
+-- Catalog + vault: any active member of that family.
+create policy "family_state_select_member" on public.family_state
+  for select to authenticated
+  using (public.dada_is_member(family_id,
+           array['parent', 'coparent', 'child'], true));
 
--- child_state: the child themselves, or anyone in the family (parents move
--- the balance when approving/earning; the parent confirming a child inserts
--- the child's starting row, which is_family_child() allows because the
--- child's profile already points at the family).
-create policy "child_state_all" on public.child_state
-  for all to authenticated
-  using (child_id = auth.uid() or public.is_family_child(child_id))
-  with check (child_id = auth.uid() or public.is_family_child(child_id));
+create policy "tasks_select_member" on public.tasks
+  for select to authenticated
+  using (public.dada_is_member(family_id,
+           array['parent', 'coparent', 'child'], true));
 
--- tasks & spend_items: family catalog, family members only.
-create policy "tasks_all" on public.tasks
-  for all to authenticated
-  using (family_id = public.current_family_id())
-  with check (family_id = public.current_family_id());
-create policy "spend_items_all" on public.spend_items
-  for all to authenticated
-  using (family_id = public.current_family_id())
-  with check (family_id = public.current_family_id());
+create policy "spend_items_select_member" on public.spend_items
+  for select to authenticated
+  using (public.dada_is_member(family_id,
+           array['parent', 'coparent', 'child'], true));
 
--- task_progress & daily_state: keyed by child — the child, or family members
--- acting for that child (parents record earnings/strikes from their page).
-create policy "task_progress_all" on public.task_progress
-  for all to authenticated
-  using (child_id = auth.uid() or public.is_family_child(child_id))
-  with check (child_id = auth.uid() or public.is_family_child(child_id));
-create policy "daily_state_all" on public.daily_state
-  for all to authenticated
-  using (child_id = auth.uid() or public.is_family_child(child_id))
-  with check (child_id = auth.uid() or public.is_family_child(child_id));
+-- Pocket-scoped rows: the child themselves in a family where they are
+-- an active child, or an active grown-up of that family. A pocket in
+-- the other household is invisible from here, and vice versa.
+create policy "child_state_select" on public.child_state
+  for select to authenticated
+  using ((child_id = auth.uid()
+          and public.dada_is_member(family_id, array['child'], true))
+         or public.dada_is_member(family_id,
+              array['parent', 'coparent'], true));
 
--- spend_requests: family-scoped (children create them, parents resolve them).
-create policy "spend_requests_all" on public.spend_requests
-  for all to authenticated
-  using (family_id = public.current_family_id())
-  with check (family_id = public.current_family_id());
+create policy "task_progress_select" on public.task_progress
+  for select to authenticated
+  using ((child_id = auth.uid()
+          and public.dada_is_member(family_id, array['child'], true))
+         or public.dada_is_member(family_id,
+              array['parent', 'coparent'], true));
 
--- spend_request_lines: visible/mutable when their parent request belongs to
--- your family.
-create policy "spend_request_lines_all" on public.spend_request_lines
-  for all to authenticated
+create policy "daily_state_select" on public.daily_state
+  for select to authenticated
+  using ((child_id = auth.uid()
+          and public.dada_is_member(family_id, array['child'], true))
+         or public.dada_is_member(family_id,
+              array['parent', 'coparent'], true));
+
+create policy "spend_requests_select" on public.spend_requests
+  for select to authenticated
+  using ((child_id = auth.uid()
+          and public.dada_is_member(family_id, array['child'], true))
+         or public.dada_is_member(family_id,
+              array['parent', 'coparent'], true));
+
+create policy "spend_request_lines_select" on public.spend_request_lines
+  for select to authenticated
   using (exists (
     select 1 from public.spend_requests r
-    where r.id = request_id and r.family_id = public.current_family_id()
-  ))
-  with check (exists (
-    select 1 from public.spend_requests r
-    where r.id = request_id and r.family_id = public.current_family_id()
+    where r.id = request_id
+      and ((r.child_id = auth.uid()
+            and public.dada_is_member(r.family_id, array['child'], true))
+           or public.dada_is_member(r.family_id,
+                array['parent', 'coparent'], true))
   ));
 
--- transactions: family history — read/append/clear (Settings reset) within
--- the family; no updates (history is append-only in practice).
-create policy "transactions_select" on public.transactions
+create policy "transactions_select_scoped" on public.transactions
   for select to authenticated
-  using (family_id = public.current_family_id());
-create policy "transactions_insert" on public.transactions
-  for insert to authenticated
-  with check (family_id = public.current_family_id());
-create policy "transactions_delete" on public.transactions
-  for delete to authenticated
-  using (family_id = public.current_family_id());
+  using ((child_id = auth.uid()
+          and public.dada_is_member(family_id, array['child'], true))
+         or public.dada_is_member(family_id,
+              array['parent', 'coparent'], true));
 
 -- ----------------------------------------------------------------------------
--- Grants (Supabase usually sets these via default privileges; being explicit
--- is harmless). RLS above is what actually gates access.
+-- Grants: read-only tables for authenticated (+ own-profile update).
+-- Everything else is revoked, including from PUBLIC and anon.
 -- ----------------------------------------------------------------------------
-grant select, insert, update, delete on
-  public.families, public.profiles, public.family_state, public.child_state,
+revoke all on
+  public.families, public.profiles, public.memberships,
+  public.family_state, public.child_state,
+  public.tasks, public.spend_items, public.task_progress, public.daily_state,
+  public.spend_requests, public.spend_request_lines, public.transactions,
+  public.join_attempts
+  from public, anon, authenticated;
+
+grant select on
+  public.families, public.profiles, public.memberships,
+  public.family_state, public.child_state,
   public.tasks, public.spend_items, public.task_progress, public.daily_state,
   public.spend_requests, public.spend_request_lines, public.transactions
   to authenticated;
-grant execute on function public.generate_linking_code() to authenticated;
-grant execute on function public.family_id_for_code(text) to authenticated;
-grant execute on function public.current_family_id() to authenticated;
-grant execute on function public.is_family_child(uuid) to authenticated;
+grant update on public.profiles to authenticated;
 
--- ----------------------------------------------------------------------------
--- Realtime: let open pages react live (parent hears about new requests,
--- the kid hears about approvals). RLS still applies to realtime events.
--- ----------------------------------------------------------------------------
-alter publication supabase_realtime add table public.spend_requests;
-alter publication supabase_realtime add table public.child_state;
-alter publication supabase_realtime add table public.profiles;
+-- Function EXECUTE: revoke on EVERY function currently in the public
+-- schema (ours, legacy helpers, the linking-code oracle, anything added
+-- by hand) from PUBLIC/anon/authenticated, then grant back only the
+-- allowlist below. Security-definer RPCs run as their owner, so
+-- internal helpers stay callable from inside them; column defaults use
+-- pg_catalog builtins (gen_random_uuid/now), unaffected by this.
+-- Unknown views/materialized views/sequences in public likewise lose
+-- all anon/authenticated/PUBLIC access.
+do $$
+declare
+  r record;
+begin
+  for r in
+    select p.oid::regprocedure as sig
+    from pg_proc p
+    join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public' and p.prokind in ('f', 'p', 'a')
+  loop
+    execute format('revoke execute on function %s from public, anon, authenticated',
+                   r.sig);
+  end loop;
+  for r in
+    select c.relname, c.relkind
+    from pg_class c
+    join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'public' and c.relkind in ('v', 'm', 'S')
+  loop
+    execute format('revoke all on %s public.%I from public, anon, authenticated',
+                   case r.relkind when 'S' then 'sequence' else 'table' end,
+                   r.relname);
+  end loop;
+end $$;
+
+grant execute on function
+  public.dada_is_member(uuid, text[], boolean),
+  public.dada_my_role(uuid),
+  public.dada_can_see_profile(uuid),
+  public.dada_my_family_id(),
+  public.dada_is_parent(),
+  public.dada_is_active_member(),
+  public.dada_child_in_my_family(uuid),
+  public.current_family_id(),
+  public.is_family_child(uuid),
+  public.dada_create_family(text, text, text),
+  public.dada_join_family(text, text, text, text, text),
+  public.dada_create_additional_family(text),
+  public.dada_join_additional_family(text, text),
+  public.dada_my_memberships(),
+  public.dada_rename_family(uuid, text),
+  public.dada_set_pocket_label(uuid, text),
+  public.dada_confirm_member(uuid, uuid),
+  public.dada_decline_member(uuid, uuid),
+  public.dada_confirm_child(uuid, uuid),
+  public.dada_decline_child(uuid, uuid),
+  public.dada_rotate_linking_code(uuid),
+  public.dada_remove_member(uuid, uuid),
+  public.dada_delete_child_account(uuid, uuid),
+  public.dada_remove_coparent(uuid, uuid),
+  public.dada_delete_my_account(),
+  public.dada_apply_interest(uuid, date, uuid),
+  public.dada_move_savings(uuid, int, text, uuid),
+  public.dada_earn(uuid, uuid, date, uuid),
+  public.dada_unearn(uuid, uuid, date, uuid),
+  public.dada_add_strike(uuid, date, uuid),
+  public.dada_reset_strikes(uuid, date, uuid),
+  public.dada_create_spend_request(jsonb, uuid),
+  public.dada_approve_request(uuid, uuid),
+  public.dada_deny_request(uuid, uuid),
+  public.dada_add_task(text, text, int, int, uuid),
+  public.dada_update_task(uuid, text, text, int, int, uuid),
+  public.dada_delete_task(uuid, uuid),
+  public.dada_add_spend_item(text, text, int, text, int, uuid),
+  public.dada_update_spend_item(uuid, text, text, int, text, int, boolean, uuid),
+  public.dada_delete_spend_item(uuid, uuid),
+  public.dada_set_vault_cap(int, uuid),
+  public.dada_reset_economy(uuid)
+  to authenticated;
+
+alter table public.profiles replica identity full;
+alter table public.memberships replica identity full;
+alter table public.spend_requests replica identity full;
+alter table public.child_state replica identity full;
+
+-- Realtime (idempotent): RLS above still applies to realtime events.
+-- families: name/code changes for grown-ups; memberships: confirm/
+-- decline/remove and pocket labels landing live on other devices.
+do $$
+declare
+  t text;
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    foreach t in array array[
+      'spend_requests', 'child_state', 'profiles', 'memberships', 'families'
+    ] loop
+      if not exists (
+        select 1 from pg_publication_tables
+        where pubname = 'supabase_realtime' and schemaname = 'public'
+          and tablename = t
+      ) then
+        execute format('alter publication supabase_realtime add table public.%I', t);
+      end if;
+    end loop;
+  end if;
+end $$;
+
+commit;
