@@ -1225,6 +1225,9 @@
     return {
       id: req.id,
       childId: req.child_id,
+      familyId: req.family_id,
+      status: req.status,
+      resolvedAt: req.resolved_at ? new Date(req.resolved_at).getTime() : null,
       lines: lines,
       total: lines.reduce(function (sum, l) { return sum + l.lineTotal; }, 0),
       createdAt: new Date(req.created_at).getTime()
@@ -1608,6 +1611,38 @@
     var linesRes = await sb.from('spend_request_lines').insert(lineRows);
     if (linesRes.error) return fail(errMsg(linesRes.error, 'Could not send the request.'));
     return { ok: true, total: total };
+  }
+
+  /**
+   * The signed-in child's own recent spend requests across ALL their
+   * pockets, lightweight (no lines) — kid.js polls this on every
+   * realtime refresh to spot pending -> approved/denied transitions
+   * for the decision pop-up. RLS already scopes rows to their own.
+   */
+  async function loadMyRequestStatuses() {
+    if (!ctx || !ctx.profile) return [];
+    var res = await sb.from('spend_requests')
+      .select('id, family_id, child_id, status, created_at, resolved_at')
+      .eq('child_id', ctx.profile.id)
+      .order('created_at', { ascending: false }).limit(30);
+    if (res.error) throw new Error(res.error.message);
+    return (res.data || []).map(function (r) {
+      return {
+        id: r.id, familyId: r.family_id, childId: r.child_id, status: r.status,
+        createdAt: new Date(r.created_at).getTime(),
+        resolvedAt: r.resolved_at ? new Date(r.resolved_at).getTime() : null
+      };
+    });
+  }
+
+  /** One of the signed-in child's own requests, hydrated with lines. */
+  async function loadMyRequestDetails(requestId) {
+    if (!ctx || !ctx.profile) return null;
+    var res = await sb.from('spend_requests').select('*')
+      .eq('id', requestId).eq('child_id', ctx.profile.id).maybeSingle();
+    if (res.error) throw new Error(res.error.message);
+    if (!res.data) return null;
+    return hydrateRequest(res.data);
   }
 
   /** All pending spend requests in the family, with child info + lines. */
@@ -2577,6 +2612,8 @@
     addStrike: addStrike,
     resetStrikes: resetStrikes,
     createRequest: createRequest,
+    loadMyRequestStatuses: loadMyRequestStatuses,
+    loadMyRequestDetails: loadMyRequestDetails,
     listPendingRequests: listPendingRequests,
     countPendingRequests: countPendingRequests,
     approveRequest: approveRequest,
