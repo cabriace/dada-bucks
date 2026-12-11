@@ -1974,69 +1974,103 @@
   /* -------------------------------------------------------------- realtime */
   /**
    * Subscribe to live changes relevant to the signed-in user; cb fires
-   * whenever something changes and the page should refetch:
-   *   - grown-ups: new/changed spend requests + profile changes (pending
-   *     children) anywhere in the family,
-   *   - child: their own requests being resolved + their own balance.
-   * Pages ALSO refetch on window focus as a belt-and-braces fallback.
+   * (debounced, so one earn = several row events = one refetch) whenever
+   * something changes and the page should refetch. Dec 11 instant
+   * updates: strikes/task counts (daily_state/task_progress), vault
+   * (family_state), catalog (tasks/spend_items) and history
+   * (transactions) are subscribed too — before, only requests/balances/
+   * memberships were, so strikes needed a reload. The matching tables
+   * join the realtime publication in
+   * supabase/repair-2026-12-11-leave-family-realtime.sql; until that
+   * paste runs those subscriptions simply stay quiet. RLS scopes every
+   * event to rows the subscriber may SELECT — no cross-family leakage.
+   * Pages ALSO refetch on window focus + a header refresh button.
    * Returns an unsubscribe function.
    */
   function subscribe(cb) {
     if (!ctx || !ctx.profile) return function () {};
     var channels = [];
+    var timer = null;
+    function fire() {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(function () { timer = null; cb(); }, 250);
+    }
+    // Unique channel names: restartSubscription() removes then re-adds,
+    // and removeChannel is async — reusing a name can collide.
+    var suffix = '-' + Date.now() + '-' + Math.floor(Math.random() * 1000000);
+    function chan(name, specs) {
+      var ch = sb.channel(name + suffix);
+      specs.forEach(function (s) {
+        var opts = { event: '*', schema: 'public', table: s[0] };
+        if (s[1]) opts.filter = s[1];
+        ch = ch.on('postgres_changes', opts, fire);
+      });
+      channels.push(ch.subscribe());
+    }
+    // Everything scoped to one family (grown-up view of that household).
+    function familySpecs(fid) {
+      var f = 'family_id=eq.' + fid;
+      return [
+        ['spend_requests', f], ['memberships', f], ['child_state', f],
+        ['daily_state', f], ['task_progress', f], ['transactions', f],
+        ['tasks', f], ['spend_items', f], ['family_state', f],
+        ['families', 'id=eq.' + fid]
+      ];
+    }
+    // Everything that is the child's own, across all their pockets.
+    function kidOwnSpecs(ownId) {
+      var c = 'child_id=eq.' + ownId;
+      return [
+        ['spend_requests', c], ['child_state', c], ['daily_state', c],
+        ['task_progress', c], ['transactions', c],
+        ['memberships', 'user_id=eq.' + ownId],
+        ['profiles', 'id=eq.' + ownId]
+      ];
+    }
     if (isMultiCtx() && ctx.activeMembership &&
         ctx.activeMembership.link_status === 'active') {
       if (ctx.activeMembership.role === 'child') {
-        // Kid: every pocket at once — own requests, own balances in
-        // all families, and own memberships (a pending pocket being
-        // approved shows up without a reload).
+        // Kid: own rows in every pocket + each pocket family's catalog
+        // and vault (treat/task edits and vault changes land live).
         var ownId = ctx.profile.id;
-        channels.push(
-          sb.channel('dada-kid-' + ownId)
-            .on('postgres_changes',
-              { event: '*', schema: 'public', table: 'spend_requests', filter: 'child_id=eq.' + ownId }, cb)
-            .on('postgres_changes',
-              { event: '*', schema: 'public', table: 'child_state', filter: 'child_id=eq.' + ownId }, cb)
-            .on('postgres_changes',
-              { event: '*', schema: 'public', table: 'memberships', filter: 'user_id=eq.' + ownId }, cb)
-            .subscribe()
-        );
+        var specs = kidOwnSpecs(ownId);
+        (ctx.memberships || []).forEach(function (m) {
+          if (m.role === 'child' && m.link_status === 'active') {
+            var f = 'family_id=eq.' + m.family_id;
+            specs.push(['tasks', f], ['spend_items', f], ['family_state', f]);
+          }
+        });
+        chan('dada-kid-' + ownId, specs);
       } else {
-        // Grown-up: scoped to the ACTIVE family only.
+        // Grown-up: the ACTIVE family in full, plus own memberships
+        // anywhere (approved/removed/left in another household) and
+        // member profiles (RLS limits these to people they may see).
         var afid = ctx.activeFamilyId;
-        channels.push(
-          sb.channel('dada-family-' + afid)
-            .on('postgres_changes',
-              { event: '*', schema: 'public', table: 'spend_requests', filter: 'family_id=eq.' + afid }, cb)
-            .on('postgres_changes',
-              { event: '*', schema: 'public', table: 'memberships', filter: 'family_id=eq.' + afid }, cb)
-            .on('postgres_changes',
-              { event: '*', schema: 'public', table: 'child_state', filter: 'family_id=eq.' + afid }, cb)
-            .subscribe()
-        );
+        chan('dada-family-' + afid, familySpecs(afid).concat([
+          ['memberships', 'user_id=eq.' + ctx.profile.id],
+          ['profiles', null]
+        ]));
       }
+    } else if (isMultiCtx()) {
+      // Pending-only: hear the yes/no the moment it lands.
+      chan('dada-pending-' + ctx.profile.id,
+        [['memberships', 'user_id=eq.' + ctx.profile.id]]);
     } else if (ctx.profile.role === 'child') {
       var childId = ctx.profile.id;
-      channels.push(
-        sb.channel('dada-kid-' + childId)
-          .on('postgres_changes',
-            { event: '*', schema: 'public', table: 'spend_requests', filter: 'child_id=eq.' + childId }, cb)
-          .on('postgres_changes',
-            { event: '*', schema: 'public', table: 'child_state', filter: 'child_id=eq.' + childId }, cb)
-          .subscribe()
-      );
+      var legacySpecs = kidOwnSpecs(childId);
+      if (ctx.profile.family_id) {
+        var lf = 'family_id=eq.' + ctx.profile.family_id;
+        legacySpecs.push(['tasks', lf], ['spend_items', lf], ['family_state', lf]);
+      }
+      chan('dada-kid-' + childId, legacySpecs);
     } else if (ctx.profile.family_id && ctx.profile.link_status === 'active') {
       var fid = ctx.profile.family_id;
-      channels.push(
-        sb.channel('dada-family-' + fid)
-          .on('postgres_changes',
-            { event: '*', schema: 'public', table: 'spend_requests', filter: 'family_id=eq.' + fid }, cb)
-          .on('postgres_changes',
-            { event: '*', schema: 'public', table: 'profiles', filter: 'family_id=eq.' + fid }, cb)
-          .subscribe()
-      );
+      chan('dada-family-' + fid, familySpecs(fid).concat([
+        ['profiles', 'family_id=eq.' + fid]
+      ]));
     }
     return function unsubscribe() {
+      if (timer) clearTimeout(timer);
       channels.forEach(function (ch) { sb.removeChannel(ch); });
     };
   }
@@ -2365,6 +2399,46 @@
              linkStatus: (rpc.data && rpc.data.link_status) || 'pending' };
   }
 
+  var LEAVE_PENDING = 'Leaving a family needs the small database update first — ' +
+    'a grown-up pastes supabase/repair-2026-12-11-leave-family-realtime.sql ' +
+    'into the Supabase SQL Editor and runs it (see README). Nothing was changed.';
+
+  /**
+   * Leave one family yourself (Dec 11): co-parent in someone else's
+   * household, child closing a pocket, or withdrawing a pending
+   * request. Admins cannot leave (server enforces too). Child pocket
+   * Bucks return to that family's vault, exactly like removal; the
+   * account itself is never deleted — leaving your last family lands
+   * on finish-setup. Fails plainly until the repair SQL is pasted.
+   */
+  async function leaveFamily(familyId) {
+    if (!ctx) await loadContext();
+    if (!isMultiCtx()) return fail(MULTI_FAMILY_PENDING);
+    if (!(await ensureSession())) return fail(SESSION_EXPIRED);
+    var mine = null;
+    (ctx.memberships || []).forEach(function (m) {
+      if (m.family_id === familyId) mine = m;
+    });
+    if (!mine) return fail('You are not a member of that family.');
+    if (mine.role === 'parent') {
+      return fail('The family admin cannot leave this family.');
+    }
+    var rpc = await callRpc('dada_leave_family', { p_family_id: familyId });
+    if (rpc.missing) return fail(LEAVE_PENDING);
+    if (rpc.error) return fail(errMsg(rpc.error, 'Could not leave that family.'));
+    // Drop stored active-family/pocket pointers at the family just left
+    // so the next context load lands on a remaining family.
+    [activeFamilyKey(ctx.user.id), activePocketKey(ctx.user.id)].forEach(function (k) {
+      if (storageGet(k) === familyId) {
+        try { window.localStorage.removeItem(k); } catch (e) {}
+      }
+    });
+    ctx = await loadContext();
+    return { ok: true, context: ctx, role: mine.role,
+             wasPending: mine.link_status === 'pending',
+             remaining: rpc.data && rpc.data.remaining_memberships };
+  }
+
   /** Rename a family (its admin only). Defaults to the active family. */
   async function renameFamily(name, familyId) {
     name = String(name || '').trim().slice(0, 60);
@@ -2481,6 +2555,7 @@
     setActiveFamily: setActiveFamily,
     createAdditionalFamily: createAdditionalFamily,
     joinAdditionalFamily: joinAdditionalFamily,
+    leaveFamily: leaveFamily,
     renameFamily: renameFamily,
     setPocketLabel: setPocketLabel,
     listMyMemberships: listMyMemberships,
