@@ -724,3 +724,72 @@ input, select { font-family: inherit; }
   padding: 4px 16px;
   margin-bottom: 14px;
 }
+
+/* --------------------------------------- request decision pop-up (kid) */
+/* Big friendly modal when a grown-up approves/denies a spend request.
+   Lives on <body> above everything; stays until tapped (Yay!/Okay,
+   tap outside, or Escape) so the kid always gets to see it. */
+.decision-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(26, 26, 46, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.decision-card {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  max-width: 420px;
+  text-align: center;
+  background: #fff;
+  border: 3px solid #1A1A2E;
+  border-radius: 28px;
+  box-shadow: 0 10px 0 #1A1A2E;
+  padding: 30px 24px 24px;
+  animation: pop 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+.decision-approved { background: #FFF6D6; }
+.decision-denied { background: #A6EFFF; }
+.decision-emoji { font-size: 76px; line-height: 1.15; }
+.decision-approved .decision-emoji { animation: bounceSoft 1.6s ease-in-out infinite; }
+.decision-title {
+  font-size: clamp(28px, 8vw, 38px);
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: -0.01em;
+  line-height: 1.1;
+}
+.decision-treats { display: grid; gap: 8px; margin-top: 16px; }
+.decision-treat {
+  background: #fff;
+  border: 3px solid #1A1A2E;
+  border-radius: 16px;
+  box-shadow: 0 3px 0 #1A1A2E;
+  padding: 10px 14px;
+  font-weight: 800;
+  font-size: 17px;
+}
+.decision-total { font-weight: 900; font-size: 22px; margin: 14px 0 0; }
+.decision-msg { font-weight: 800; color: #3D3D5C; font-size: 17px; margin: 16px 0 20px; }
+.decision-dismiss { position: relative; z-index: 1; }
+/* Confetti-ish emoji burst on approval — pure CSS, no libraries. */
+.decision-burst { position: absolute; inset: 0; pointer-events: none; }
+.decision-burst span {
+  position: absolute;
+  top: -44px;
+  font-size: 30px;
+  animation: decisionFall 1.8s ease-in forwards;
+}
+@keyframes decisionFall {
+  0% { transform: translateY(0) rotate(0deg); opacity: 0; }
+  12% { opacity: 1; }
+  100% { transform: translateY(460px) rotate(300deg); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .decision-card, .decision-approved .decision-emoji { animation: none; }
+  .decision-burst { display: none; }
+}
