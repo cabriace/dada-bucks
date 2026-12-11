@@ -237,6 +237,16 @@ transfers between pockets are a possible later addition, not v1.
   `dada_my_memberships()`, and while it's missing the app is exactly
   the single-family version, with a quiet note where multi-family
   controls will appear. It activates on first load after the one paste.
+- **Troubleshooting — "permission denied for function
+  dada_join_additional_family" (Dec 11):** the grant is fine
+  (authenticated joins verified live); that error means the request
+  went out anonymously because the sign-in on that device/tab had
+  expired — common after switching accounts in the same browser.
+  Fix: sign out, sign back in, retry the join. The client now checks
+  the session before joining and says so in plain words.
+  `supabase/repair-2026-12-11-join-additional-grant.sql` re-asserts
+  the grants + reloads the PostgREST schema cache if it ever persists
+  after re-signing in (idempotent, harmless).
 
 ## The pages
 
