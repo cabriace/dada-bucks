@@ -364,7 +364,7 @@
   function renderHome() {
     var banner = linksBanner();
     if (!S) {
-      viewEl.innerHTML = '<h2 class="section-title" style="color:#fff; margin-bottom:16px;">Today at a glance</h2>' +
+      viewEl.innerHTML = '<h2 class="section-title" style="color:#fff; margin-bottom:16px;">Today</h2>' +
         banner + noChildYet();
       wireBanner();
       return;
@@ -381,14 +381,13 @@
         '<p class="muted">No requests waiting.</p></div>';
 
     viewEl.innerHTML =
-      '<h2 class="section-title" style="color:#fff; margin-bottom:16px;">Today at a glance</h2>' +
+      '<h2 class="section-title" style="color:#fff; margin-bottom:16px;">Today</h2>' +
       banner +
       '<div class="grid">' +
         '<div class="card card-cream">' +
-          '<div class="label">🏦 The Vault</div>' +
+          '<div class="label">Vault · max ' + S.vaultCap + '</div>' +
           '<div class="big-number" style="font-size:56px;">' + S.vault + ' <span style="font-size:22px;">DB</span></div>' +
           '<div class="progress" style="margin-top:10px;"><div class="progress-fill" style="width:' + (S.vault / S.vaultCap * 100) + '%;"></div></div>' +
-          '<p class="muted" style="margin:8px 0 0;">Max ' + S.vaultCap + ' Dada Bucks (change it in Settings)</p>' +
         '</div>' +
         '<div class="card card-cyan">' +
           '<div class="label">' + esc(S.child.avatar) + ' ' + esc(S.child.name) + '’s Bucks</div>' +
