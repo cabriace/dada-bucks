@@ -16,26 +16,38 @@ kid on their iPad see the same live numbers.
 
 ## One-time setup
 
-### 1. Apply the database schema, then the security migration
+### 1. Database: ONE paste (existing project) — security + multi-family
 
-In the Supabase dashboard: **SQL Editor → New query**, paste the whole of
-[`supabase/schema.sql`](supabase/schema.sql), and **Run**. That creates all
-tables, the linking-code helpers, Row Level Security policies (every row
-scoped to the signed-in user's own family), and the realtime publication.
-
-Then run [`supabase/migration-2026-12-10-accounts-security.sql`](supabase/migration-2026-12-10-accounts-security.sql)
-the same way (paste whole file → **Run**; success = "Success. No rows
-returned"). That installs the hardened model described under
-[Security model](#security-model): role-aware RLS, atomic RPCs for every
+**Existing project (Cesar's live one): run exactly ONE file.**
+Supabase dashboard → **SQL Editor → New query**, paste the whole of
+[`supabase/migration-2026-12-10-accounts-security.sql`](supabase/migration-2026-12-10-accounts-security.sql),
+and **Run** (success = "Success. No rows returned", no red error).
+Despite the Dec 10 filename, this single migration now contains BOTH
+the accounts/security hardening AND multi-family v1 (Dec 11) — there is
+no second paste. It installs: memberships model (one account, several
+families, role per family), named families, kid "pockets" (separate
+economy per household), role-aware RLS, atomic RPCs for every
 economy/account write, 8-character linking codes for new families
-(existing 6-character codes keep working), join-attempt throttling,
-code rotation, and account-deletion RPCs. It runs in one transaction —
-if anything fails, nothing is applied. **Until it is run**, the client
-automatically falls back to the original direct-write paths (and the
-rotate-code / delete-account buttons say so plainly instead of faking
-success). After running it, hard-refresh the app on each device.
-(The older `migration-2026-12-09-savings.sql` is only for databases
-created before Savings existed; `schema.sql` already includes it.)
+(existing 6-character codes keep working), join throttling, code
+rotation, removal/account-deletion RPCs. Existing profiles become
+memberships; balances, savings, strikes, history, tasks and treats are
+preserved exactly; the existing family gets a default name
+("<admin name>'s family", renameable by the admin in Settings → Family).
+It runs in one transaction — if anything fails, nothing is applied and
+the app keeps working as before. It is also safe to re-run.
+**Until it is run**, the client detects the missing memberships RPC and
+runs exactly the single-family app (direct-write fallback; multi-family
+buttons are replaced by a plain note, rotate/remove/delete fail plainly
+instead of faking success). After running it, close/reopen (hard-refresh)
+the app on each device, then check: family name in Settings → Family,
+balances/history unchanged, Christa still co-parent, Sophia's pocket
+label editable in her view. Do NOT re-run `schema.sql` on the existing
+project afterwards — it would undo the hardening.
+
+**Fresh project only:** paste [`supabase/schema.sql`](supabase/schema.sql)
+instead (it already contains the final hardened multi-family state);
+do not run both files. (The older `migration-2026-12-09-savings.sql` is
+only for databases created before Savings existed.)
 
 ### 2. Email confirmation + reset codes (dashboard steps — Cesar's to flip)
 
@@ -118,8 +130,9 @@ Supabase JS client loaded from CDN.
 | **Email confirmation code** | If Confirm email is ON in the dashboard (setup step 2), sign-up pauses at "type the 6-digit code we emailed you" (with resend), then onboarding finishes automatically. If OFF, no code screen. |
 | **Forgot password** | Sign-in form → "Forgot password?" → emailed 6-digit code → type code + new password. The reset **link** also still works. The form always answers the same way, so it can't probe which emails have accounts. |
 | **Email change** | Settings → Account & security (grown-ups) / Me → My account (kids): current email shown, new email + confirmation link(s) by email; the address changes only once clicked. |
-| **Family members / remove** | Settings → **Family members** lists everyone with Admin / Co-Parent / Child badges. Grown-ups can remove a child (Bucks return to the vault); the **admin** can also remove a co-parent — both permanently delete that account (password re-check + type DELETE), then offer to rotate the linking code since they knew it. Built for the leaked-code / accepted-by-mistake case. Needs the Dec 10 security migration; fails plainly before it. |
-| **Delete account** | Grown-up Settings → Account & security → Danger zone (password re-check + type DELETE). Refused while other family members are linked to a founding parent, or while kids would be left with no grown-up. No delete button on the kid page. Needs the Dec 10 security migration. |
+| **Family members / remove** | Settings → **Family** lists the active family's members with Admin / Co-Parent / Child badges. Grown-ups can remove a child (that pocket's Bucks return to that family's vault); the **admin** can also remove a co-parent (password re-check + type DELETE), then offer to rotate the linking code since they knew it. Removal removes the **membership in this family**; the account itself is deleted only if they belong to no other family. Built for the leaked-code / accepted-by-mistake case. Needs the migration; fails plainly before it. |
+| **Delete account** | Grown-up Settings → Security → Danger zone (password re-check + type DELETE). Refused if you're admin of a family with other members, or the sole grown-up where children are linked in any family. No delete button on the kid page. Needs the migration. |
+| **Multi-family** | After the migration: one account can belong to several families with a role in each (admin here, co-parent there, child elsewhere). Grown-ups switch families in the header / Settings → Family, create a new family (becoming its admin), or join another family as co-parent by code (that family's admin approves). Kids join another family by code from Me → My Pockets (pending until a grown-up there says yes). See [Multi-family](#multi-family-two-pockets-one-screen-dec-11-v1). |
 
 Notes on declining: deleting the profile is the whole block. The declined person's
 Supabase *auth account* still exists (deleting it would need an admin
@@ -166,13 +179,72 @@ Dec 9 family-wide policies. The migration's RPCs
 update/delete check creator-or-admin) plus revoked direct writes are
 what make it airtight server-side.
 
+## Multi-family: two pockets, one screen (Dec 11, v1)
+
+Separate economies per household — the shared-economy option is closed;
+transfers between pockets are a possible later addition, not v1.
+
+- **Memberships:** `memberships` (user × family × role × link_status) is
+  authoritative after the migration; `profiles` is identity (name,
+  avatar, phone) with legacy family/role columns mirrored for
+  back-compat. Roles are per family: admin (`parent`) / co-parent /
+  child. A co-parent in one family can create and admin a new family,
+  or join another as co-parent; a child can join another household as
+  child. Joining always needs that family's yes (co-parents: admin;
+  children: any grown-up), throttled like sign-up joins.
+- **Named families + switcher:** `families.name`, admin-renameable.
+  Grown-ups see the active family name in the header switcher (a select
+  when they belong to 2+ grown-up families) and manage families in
+  Settings → Family (**My families**: switch, rename, create, join).
+  Every parent action — vault, tasks, treats, requests, members, code —
+  is scoped to the active family, persisted per user/device.
+- **Kid pockets:** a child in two families sees both pockets side by
+  side on My Bucks (label, balance, savings, strikes), taps to select,
+  and Shop/Savings/History scope to the selected pocket with its label
+  shown. Pocket label defaults to the family name and is customizable
+  by the child ("Dad's house") — display-only for that child
+  (`memberships.pocket_label`), renames nothing for anyone else.
+  Pending membership shows a waiting pocket with no family name or
+  numbers. Single-pocket kids see the same UI as before.
+- **Routing:** any active grown-up membership → parent view; else any
+  active child → kid view; else pending → waiting screen (family count
+  only); else finish setup. Dual-role people land on parent view with a
+  🧒 Kid view link; the kid page shows 🧑 Grown-up view only when they
+  hold a grown-up membership.
+- **Permissions are per family** (matrix below applies within each):
+  vault max + Reset Bucks + rename + remove co-parent + approve
+  co-parents are that family's admin only; tasks/treats creator-owned;
+  co-parents reset strikes and remove children. Removing a member
+  removes that family's membership (child pocket Bucks return to that
+  vault; resolved history kept while the account exists); the auth
+  account is deleted only when no memberships remain. Account deletion
+  is refused when it would strand any family.
+- **Isolation:** RLS + RPC membership validation mean a member of
+  family A sees nothing of family B except their own memberships;
+  pending members see only their own profile/membership; linking codes
+  are active-grown-up-only (children get the family name via
+  `dada_my_memberships()`, never the code row). RPCs take `p_family_id`
+  and validate the caller's membership+role in that family; null means
+  the caller's primary (earliest) family, for back-compat.
+- **v1 limits (accepted, later phase):** no leave-family /
+  withdraw-pending / admin-transfer yet — a member leaves a family by
+  being removed by a grown-up/admin there, and adminship stays with
+  the founding parent. No pocket transfers. Rotating a linking code
+  does not cancel already-pending link requests from the old code
+  (decline them in Link requests). Consider rotating the original
+  6-character code to 8 characters after the migration.
+- **Pre-migration:** none of this exists yet — the client probes
+  `dada_my_memberships()`, and while it's missing the app is exactly
+  the single-family version, with a quiet note where multi-family
+  controls will appear. It activates on first load after the one paste.
+
 ## The pages
 
 | Page          | Who it's for | What's in it |
 |---------------|--------------|--------------|
 | `index.html`  | Everyone     | Landing page (logged-out) + entry/onboarding: single sign-in form, forgot-password by emailed code (+ recovery link), email-confirmation code screen, Create account → role question ("I'm a Parent" / "I'm a Child") → sign-up, linking-code + waiting success screens, finish-setup fallback. Signed-in users skip the landing page. |
-| `parent.html` | Grown-ups    | **Home** (vault + child stash + savings, today's earnings, strikes, pending requests, link-request banner) · **Earn** (task tracker with + / −) · **Requests** (approve / deny spends from any child) · **Settings** (native-style hub: profile header card, then grouped icon rows with chevrons — General: Account Details (name/picture/phone/email), Security (password, danger zone at the bottom: reset Bucks & history — admin only, password + type RESET — then delete account), Family (linking code + rotate, link requests with count badge, members + remove); Family & Bucks: Vault & Rules, Tasks & Payouts, Edit Treats, Transaction History — recent 5 with expand/collapse to the latest 50; Reset group at the very bottom: reset today's strikes (asks "are you sure?" first). Rows tap through to sub-pages with a ‹ Settings back button; tapping the Settings tab returns to the hub). A **Managing** dropdown at the top picks which child you're looking at (all children share the one family linking code). |
-| `kid.html`    | Kids only    | **💰 My Bucks** (giant balance + a savings card that taps through to…) · **🛒 Shop** (build a treat request) · **🐷 Savings** (savings balance, how interest grows, Deposit/Withdraw buttons, then 🏆 Savings Achievements — the 100→+1/day ladder with reached tiers checked/crossed off as Completed) · **😀 Me** (hub: balance/savings header card, then My Profile / My Account / My History rows tapping through to sub-pages with a ‹ Me back button; history is recent 5 with expand/collapse) |
+| `parent.html` | Grown-ups    | **Home** (vault + child stash + savings, today's earnings, strikes, pending requests, link-request banner) · **Earn** (task tracker with + / −) · **Requests** (approve / deny spends from any child) · **Settings** (native-style hub: profile header card, then grouped icon rows with chevrons — General: Account Details (name/picture/phone/email), Security (password, danger zone at the bottom: reset Bucks & history — admin only, password + type RESET — then delete account), Family (linking code + rotate, link requests with count badge, members + remove); Family & Bucks: Vault & Rules, Tasks & Payouts, Edit Treats, Transaction History — recent 5 with expand/collapse to the latest 50; Reset group at the very bottom: reset today's strikes (asks "are you sure?" first). Rows tap through to sub-pages with a ‹ Settings back button; tapping the Settings tab returns to the hub). Header shows the **active family** (switcher select when in 2+ grown-up families, post-migration) and a **Managing** dropdown picks which child of that family you're looking at (children of a family share its linking code). Settings → Family also holds My families (switch/rename/create/join). |
+| `kid.html`    | Kids only    | **💰 My Bucks** (giant balance + a savings card that taps through to…) · **🛒 Shop** (build a treat request) · **🐷 Savings** (savings balance, how interest grows, Deposit/Withdraw buttons, then 🏆 Savings Achievements — the 100→+1/day ladder with reached tiers checked/crossed off as Completed) · **😀 Me** (hub: balance/savings header card, then My Profile / My Account / My History rows tapping through to sub-pages with a ‹ Me back button; history is recent 5 with expand/collapse; post-migration multi-pocket kids also get pocket cards on My Bucks + My Pockets in Me for labels/joining another family) |
 
 Both app pages require a signed-in session of the right role and bounce
 everyone else back to `index.html`. `kid.html` deliberately contains **no**
@@ -233,38 +305,46 @@ the backend arrived.
 
 ### Data model (Postgres, see `supabase/schema.sql`)
 
-`families` (linking code) · `profiles` (one per auth user: role
-parent/coparent/child, display name, avatar, phone, link_status) ·
-`family_state` (the vault) · `child_state` (each child's stash) ·
-`tasks` / `spend_items` (per-family catalog) · `task_progress` +
-`daily_state` (per child, per day) · `spend_requests` +
-`spend_request_lines` · `transactions`.
+`families` (name + linking code) · `profiles` (identity per auth user:
+display name, avatar, phone; legacy family/role mirrored) ·
+`memberships` (user × family × role parent/coparent/child ×
+link_status × pocket_label — authoritative post-migration) ·
+`family_state` (per-family vault) · `child_state` (per family+child
+pocket: stash + savings) · `tasks` / `spend_items` (per-family catalog,
+`created_by` ownership) · `task_progress` + `daily_state` (per family,
+child, day) · `spend_requests` + `spend_request_lines` · `transactions`
+(per family+child).
 
 ### Security model
 
-**Target state (after the Dec 10, 2026 migration is run):**
+**Target state (after the one migration paste is run — Dec 10 security + Dec 11 multi-family, same file):**
 
-- **Family admin model:** the founding parent is the admin. Co-parents
-  join pending and need the admin's yes; children need any grown-up's.
-  The admin can remove a co-parent account entirely
-  (`dada_remove_coparent`); grown-ups can remove a child. Removal
-  deletes the auth account (not just unlinking), and the UI then offers
-  to rotate the linking code. **Co-parent permissions** (see the matrix
+- **Family admin model (per family):** the founding parent is that
+  family's admin. Co-parents join pending and need the admin's yes;
+  children need any grown-up's. The admin can remove a co-parent;
+  grown-ups can remove a child (`dada_remove_member`). Removal deletes
+  the membership in that family — and the auth account too when no
+  other memberships remain (leaked-code stranger case) — and the UI
+  then offers to rotate that family's linking code. **Co-parent permissions** (see the matrix
   under Accounts): vault max and Reset Bucks & history are admin-only
   RPCs; tasks/treats are creator-or-admin for edit/delete via
   `created_by` (backfilled to the admin; NULL = admin-owned).
-- Row Level Security is enabled on **every** table and is **role-aware**:
-  a pending member (child or co-parent) can read only their own profile;
-  an active child reads
-  only their own state/requests/history plus the family catalog and
-  vault; the linking code and the family profile list (including phone
-  numbers) are grown-up-only; anonymous users see nothing.
+- Row Level Security is enabled on **every** table and is
+  **membership-aware**: a pending member reads only their own
+  profile/membership; an active child reads only their own pockets'
+  state/requests/history plus those families' catalogs and vaults; a
+  member of family A sees nothing of family B except their own
+  memberships; linking codes and member profile lists (including phone
+  numbers) are active-grown-up-only per family; anonymous users see
+  nothing.
 - **All writes go through security-definer RPCs** (`dada_*` functions)
   that check the caller's role server-side and run as single Postgres
   transactions with row locks — earn/unearn/strikes/spend
   create-approve-deny/savings/interest/catalog/vault-cap/reset,
-  family create/join, confirm/decline member, code rotation, account
-  deletion, admin remove-co-parent.
+  family create/join (sign-up + additional), confirm/decline member,
+  rename family, pocket label, code rotation, member removal, account
+  deletion. Every family-scoped RPC validates `p_family_id` against
+  the caller's membership and role in that family.
   Spend-request prices always come from the catalog server-side, never
   from the client. A partial unique index enforces one pending spend
   request per child. Direct INSERT/UPDATE/DELETE on economy tables is
