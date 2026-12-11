@@ -47,6 +47,17 @@
  *     for the emailed 6-digit code; password reset accepts a code too
  *     (the reset LINK keeps working). See README dashboard steps.
  *
+ * Multi-family v1 (Dec 11, 2026): a person can belong to several
+ * families with a role per family (memberships table; a child has one
+ * "pocket" — separate economy — per household). This folds into the
+ * same Dec 10 migration: loadContext() probes dada_my_memberships();
+ * while it is missing the client runs EXACTLY the single-family paths
+ * below (ctx.multiFamily === false), and multi-family activates on the
+ * first load after Cesar runs the one migration paste. Post-migration
+ * every operation is scoped to ctx.activeFamilyId (the grown-up family
+ * being managed, or the child's selected pocket) and RPCs receive
+ * p_family_id; pre-migration no p_family_id is ever sent.
+ *
  * NOTE on consistency (Dec 10, 2026 security pass): every mutation is
  * RPC-FIRST — it calls a security-definer Postgres function
  * (supabase/migration-2026-12-10-accounts-security.sql) that checks the
@@ -175,16 +186,56 @@
     }
     return { data: res.data };
   }
+  function isMultiCtx() { return !!(ctx && ctx.multiFamily); }
+  // Role checks follow the ACTIVE membership post-migration (a person
+  // can be admin in one family, co-parent in another, even a child in a
+  // third); pre-migration they read the legacy profile, as before.
   function isParentCtx() {
+    if (isMultiCtx()) {
+      var m = ctx.activeMembership;
+      return !!(m && m.role !== 'child' && m.link_status === 'active');
+    }
     return !!(ctx && ctx.profile && ctx.profile.role !== 'child' &&
               ctx.profile.link_status === 'active');
   }
   function isAdminCtx() {
+    if (isMultiCtx()) {
+      var m = ctx.activeMembership;
+      return !!(m && m.role === 'parent' && m.link_status === 'active');
+    }
     return !!(ctx && ctx.profile && ctx.profile.role === 'parent' &&
               ctx.profile.link_status === 'active');
   }
   var MIGRATION_PENDING = 'The security update has not been applied yet, so this is not available. ' +
     'A grown-up needs to run the Dec 10 migration in the Supabase SQL Editor first (see README).';
+  var MULTI_FAMILY_PENDING = 'Multi-family activates after the database update — ' +
+    'a grown-up needs to run the migration in the Supabase SQL Editor first (see README). ' +
+    'Until then Dada Bucks keeps working with your one family, exactly as today.';
+  // Add p_family_id to an RPC call ONLY post-migration (the parameter
+  // does not exist in the pre-migration function signatures).
+  function famArgs(args, familyId) {
+    var out = Object.assign({}, args || {});
+    if (isMultiCtx()) {
+      out.p_family_id = familyId || ctx.activeFamilyId || null;
+    }
+    return out;
+  }
+  // When multi-family is live the RPCs must exist; a missing one is a
+  // contract break, so fail plainly instead of falling back to direct
+  // writes against the new schema.
+  function rpcMissingFail() { return fail(MIGRATION_PENDING); }
+  function storageGet(key) {
+    try { return window.localStorage.getItem(key); } catch (e) { return null; }
+  }
+  function storageSet(key, value) {
+    try { window.localStorage.setItem(key, value); } catch (e) {}
+  }
+  function activeFamilyKey(userId) { return 'dada-active-family:' + userId; }
+  function activePocketKey(userId) { return 'dada-active-pocket:' + userId; }
+  // Which view this page is showing ('parent' | 'child'); remembered so
+  // context reloads inside a page keep the same active family/pocket
+  // for people who hold both kinds of membership.
+  var preferredView = null;
 
   /* ------------------------------------------------------ session context */
   // Populated by loadContext(): who is signed in, their profile, family,
@@ -202,48 +253,245 @@
    * but onboarding never finished (e.g. email confirmation interrupted
    * sign-up) — auth.js shows a "finish setup" screen for that case.
    */
-  async function loadContext() {
+  // Probe for the multi-family schema. Deliberately NOT callRpc():
+  // that caches missing functions per page-load, and loadContext must
+  // re-probe so multi-family switches on after the migration runs.
+  // Returns null pre-migration, else the memberships array:
+  // [{family_id, name, role, link_status, pocket_label, linking_code}]
+  // (name is null while pending; linking_code only for active grown-ups).
+  async function probeMemberships() {
+    var res = await sb.rpc('dada_my_memberships', {});
+    if (res.error) {
+      if (isMissingRpc(res.error, 'dada_my_memberships')) return null;
+      throw new Error(res.error.message);
+    }
+    return Array.isArray(res.data) ? res.data : [];
+  }
+
+  function normalizeMembership(m) {
+    return {
+      family_id: m.family_id,
+      name: m.name || null,
+      role: m.role,
+      link_status: m.link_status,
+      pocket_label: m.pocket_label || null,
+      linking_code: m.linking_code || null
+    };
+  }
+
+  // A child's pockets: one per child membership. Pending pockets carry
+  // no family name and no numbers — just "waiting".
+  function pocketsFrom(memberships, activeFamilyId) {
+    return memberships
+      .filter(function (m) { return m.role === 'child'; })
+      .map(function (m) {
+        var active = m.link_status === 'active';
+        return {
+          familyId: m.family_id,
+          name: active ? m.name : null,
+          pocketLabel: m.pocket_label || null,
+          label: active ? (m.pocket_label || m.name || 'My family') : null,
+          linkStatus: m.link_status,
+          selected: active && m.family_id === activeFamilyId,
+          balance: null, savings: null, strikes: null,
+          earnedToday: null, forfeited: false
+        };
+      });
+  }
+
+  // Post-migration member list for one family: memberships rows (RLS:
+  // own + a grown-up sees their families' memberships) joined manually
+  // with identity profiles. Returned rows look like legacy profiles
+  // ({id, display_name, avatar, phone, role, link_status, family_id,
+  // created_at = when they joined THIS family}).
+  async function fetchMembersForFamily(fid, filter) {
+    filter = filter || {};
+    var q = sb.from('memberships').select('*').eq('family_id', fid);
+    if (filter.role) q = q.eq('role', filter.role);
+    if (filter.roles) q = q.in('role', filter.roles);
+    if (filter.status) q = q.eq('link_status', filter.status);
+    var res = await q.order('created_at', { ascending: true });
+    if (res.error) throw new Error(res.error.message);
+    var rows = res.data || [];
+    var byId = {};
+    if (rows.length) {
+      var profRes = await sb.from('profiles').select('*')
+        .in('id', rows.map(function (r) { return r.user_id; }));
+      if (profRes.error) throw new Error(profRes.error.message);
+      (profRes.data || []).forEach(function (pr) { byId[pr.id] = pr; });
+    }
+    return rows.map(function (m) {
+      var prof = byId[m.user_id] || {};
+      return Object.assign({}, prof, {
+        id: m.user_id,
+        family_id: m.family_id,
+        role: m.role,
+        link_status: m.link_status,
+        pocket_label: m.pocket_label || null,
+        created_at: m.created_at,
+        membership_created_at: m.created_at
+      });
+    });
+  }
+
+  async function loadContext(opts) {
+    if (opts && opts.view) preferredView = opts.view;
     var session = await getSession();
     if (!session) { ctx = null; return null; }
 
     var profRes = await sb.from('profiles').select('*').eq('id', session.user.id).maybeSingle();
     if (profRes.error) throw new Error(profRes.error.message);
-    if (!profRes.data) {
-      ctx = { user: session.user, profile: null, family: null, children: [], currentChildId: null };
+    var profile = profRes.data;
+
+    var membershipsRaw = await probeMemberships();
+
+    if (membershipsRaw === null) {
+      /* ---- pre-migration: single-family, exactly as before ---- */
+      if (!profile) {
+        ctx = { user: session.user, profile: null, family: null, children: [],
+                currentChildId: null, multiFamily: false, memberships: [],
+                activeFamilyId: null, activeMembership: null, pockets: [] };
+        return ctx;
+      }
+      var family = null;
+      if (profile.family_id && profile.link_status === 'active') {
+        var famRes = await sb.from('families').select('*').eq('id', profile.family_id).maybeSingle();
+        if (!famRes.error) family = famRes.data;
+      }
+      var children = [];
+      if (profile.role === 'child') {
+        children = profile.link_status === 'active' ? [profile] : [];
+      } else if (profile.family_id && profile.link_status === 'active') {
+        var chRes = await sb.from('profiles')
+          .select('*')
+          .eq('family_id', profile.family_id)
+          .eq('role', 'child')
+          .eq('link_status', 'active')
+          .order('created_at', { ascending: true });
+        if (!chRes.error) children = chRes.data || [];
+      }
+      var legacyMembership = profile.family_id ? {
+        family_id: profile.family_id,
+        name: (family && family.name) || null,
+        role: profile.role,
+        link_status: profile.link_status,
+        pocket_label: null,
+        linking_code: (family && family.linking_code) || null
+      } : null;
+      ctx = {
+        user: session.user,
+        profile: profile,
+        family: family,
+        children: children,
+        currentChildId: children.length ? children[0].id : null,
+        multiFamily: false,
+        memberships: legacyMembership ? [legacyMembership] : [],
+        activeFamilyId: profile.family_id || null,
+        activeMembership: legacyMembership,
+        pockets: legacyMembership ? pocketsFrom([legacyMembership], profile.family_id) : []
+      };
       return ctx;
     }
 
-    var profile = profRes.data;
-    var family = null;
-    if (profile.family_id && profile.link_status === 'active') {
-      var famRes = await sb.from('families').select('*').eq('id', profile.family_id).maybeSingle();
-      if (!famRes.error) family = famRes.data;
+    /* ---- post-migration: memberships model ---- */
+    var memberships = membershipsRaw.map(normalizeMembership);
+    if (!profile && !memberships.length) {
+      ctx = { user: session.user, profile: null, family: null, children: [],
+              currentChildId: null, multiFamily: true, memberships: [],
+              activeFamilyId: null, activeMembership: null, pockets: [] };
+      return ctx;
+    }
+    var identity = profile || {
+      id: session.user.id,
+      display_name: nameFromEmail(session.user.email),
+      avatar: null, phone: null
+    };
+
+    var active = memberships.filter(function (m) { return m.link_status === 'active'; });
+    var grown = active.filter(function (m) { return m.role !== 'child'; });
+    var kids = active.filter(function (m) { return m.role === 'child'; });
+    var pending = memberships.filter(function (m) { return m.link_status === 'pending'; });
+
+    // Pick the active family: the kid page works in the selected
+    // pocket, the parent page in the selected grown-up family; each
+    // choice persists per user and is validated against memberships.
+    var pool, storeKey;
+    if (preferredView === 'child' && kids.length) {
+      pool = kids; storeKey = activePocketKey(session.user.id);
+    } else if (grown.length) {
+      pool = grown; storeKey = activeFamilyKey(session.user.id);
+    } else if (kids.length) {
+      pool = kids; storeKey = activePocketKey(session.user.id);
+    } else {
+      pool = pending; storeKey = null;
+    }
+    var storedId = storeKey ? storageGet(storeKey) : null;
+    var activeMembership = null;
+    pool.forEach(function (m) { if (m.family_id === storedId) activeMembership = m; });
+    if (!activeMembership) activeMembership = pool.length ? pool[0] : null;
+    var activeFamilyId = activeMembership ? activeMembership.family_id : null;
+
+    var family2 = activeMembership ? {
+      id: activeMembership.family_id,
+      name: activeMembership.link_status === 'active' ? activeMembership.name : null,
+      linking_code: activeMembership.linking_code || null
+    } : null;
+    // Fill name/code from the families row if the RPC left gaps
+    // (grown-ups only; a child's name comes from the membership).
+    if (activeMembership && activeMembership.role !== 'child' &&
+        activeMembership.link_status === 'active' &&
+        family2 && (!family2.name || !family2.linking_code)) {
+      var famRes2 = await sb.from('families').select('*')
+        .eq('id', activeFamilyId).maybeSingle();
+      if (!famRes2.error && famRes2.data) {
+        family2.name = family2.name || famRes2.data.name || null;
+        family2.linking_code = family2.linking_code || famRes2.data.linking_code || null;
+        activeMembership.name = activeMembership.name || family2.name;
+        activeMembership.linking_code = activeMembership.linking_code || family2.linking_code;
+      }
     }
 
-    var children = [];
-    if (profile.role === 'child') {
-      children = profile.link_status === 'active' ? [profile] : [];
-    } else if (profile.family_id && profile.link_status === 'active') {
-      var chRes = await sb.from('profiles')
-        .select('*')
-        .eq('family_id', profile.family_id)
-        .eq('role', 'child')
-        .eq('link_status', 'active')
-        .order('created_at', { ascending: true });
-      if (!chRes.error) children = chRes.data || [];
+    // ctx.profile is the identity, with role/link_status/family_id
+    // synthesized from the ACTIVE membership so existing UI checks
+    // keep meaning "in the family/pocket on screen".
+    var synthProfile = Object.assign({}, identity, {
+      role: activeMembership ? activeMembership.role : (identity.role || null),
+      link_status: activeMembership ? activeMembership.link_status
+                                    : (identity.link_status || null),
+      family_id: activeFamilyId
+    });
+
+    var children2 = [];
+    if (activeMembership && activeMembership.role !== 'child' &&
+        activeMembership.link_status === 'active') {
+      children2 = await fetchMembersForFamily(activeFamilyId,
+        { role: 'child', status: 'active' });
+    } else if (activeMembership && activeMembership.role === 'child' &&
+               activeMembership.link_status === 'active') {
+      children2 = [synthProfile];
     }
 
     ctx = {
       user: session.user,
-      profile: profile,
-      family: family,
-      children: children,
-      currentChildId: children.length ? children[0].id : null
+      profile: synthProfile,
+      identity: identity,
+      family: family2,
+      children: children2,
+      currentChildId: children2.length ? children2[0].id : null,
+      multiFamily: true,
+      memberships: memberships,
+      activeFamilyId: activeFamilyId,
+      activeMembership: activeMembership,
+      pockets: pocketsFrom(memberships, activeFamilyId)
     };
     return ctx;
   }
 
-  function familyId() { return ctx && ctx.profile ? ctx.profile.family_id : null; }
+  function familyId() {
+    if (!ctx) return null;
+    return ctx.activeFamilyId ||
+      (ctx.profile ? ctx.profile.family_id : null) || null;
+  }
 
   /* ------------------------------------------------------------ sign-up */
   // Insert the starter vault + task list + treat list for a brand-new
@@ -303,10 +551,16 @@
 
   // Create the family + founding-parent profile for an already-signed-in
   // user (used by signUpParent and by the finish-setup fallback).
-  async function createFamilyFor(user, role, phone, displayName) {
-    var rpc = await callRpc('dada_create_family', {
+  async function createFamilyFor(user, role, phone, displayName, familyName) {
+    var createArgs = {
       p_display_name: displayName || null, p_phone: phone || null
-    });
+    };
+    // Optional family name; only sent when given, so the pre-migration
+    // signature is called exactly as before otherwise. The direct-write
+    // fallback below ignores it (name is settable later in Settings).
+    var cleanFamilyName = String(familyName || '').trim().slice(0, 60);
+    if (cleanFamilyName) createArgs.p_name = cleanFamilyName;
+    var rpc = await callRpc('dada_create_family', createArgs);
     if (!rpc.missing) {
       if (rpc.error) return fail(errMsg(rpc.error, 'Could not create your family.'));
       ctx = null;
@@ -404,7 +658,7 @@
     var res = await sb.auth.signUp({ email: email, password: args.password });
     if (res.error) return fail(errMsg(res.error, 'Sign-up failed.'));
     if (!res.data.session) return { ok: true, needsEmailConfirm: true, email: email };
-    return createFamilyFor(res.data.user, 'parent', args.phone, args.name);
+    return createFamilyFor(res.data.user, 'parent', args.phone, args.name, args.familyName);
   }
 
   /** Co-Parent sign-up: joins by linking code, PENDING until the family admin says yes. */
@@ -440,20 +694,70 @@
     return { ok: true };
   }
 
-  /** Finish-setup fallbacks for a signed-in user with no profile yet. */
-  async function finishSetupParent(name, phone) {
+  /**
+   * M5 dead end: post-migration a profile can exist with ZERO
+   * memberships (removed from / declined by every family, account
+   * kept). dada_create_family / dada_join_family refuse existing
+   * profiles, so finish-setup for such a person must go through the
+   * additional-family RPCs instead. A brand-new user (no profile yet)
+   * still uses create/join-family, which create the profile.
+   */
+  async function existingProfileNoMemberships() {
+    var c = await loadContext();
+    return !!(c && c.multiFamily && c.profile &&
+              !(c.memberships || []).length);
+  }
+  // The additional-family RPCs take no identity fields (the profile
+  // already exists), so save the name/phone/avatar typed on the
+  // finish-setup screen onto the profile first. Empty fields never
+  // wipe what's already there.
+  async function saveIdentityFromSetup(fields) {
+    var patch = {};
+    if (fields.displayName) patch.displayName = fields.displayName;
+    if (fields.phone) patch.phone = fields.phone;
+    if (fields.avatar) patch.avatar = fields.avatar;
+    if (!Object.keys(patch).length) return { ok: true };
+    return updateMyProfile(patch);
+  }
+  function defaultFamilyName(familyName, displayName) {
+    var clean = String(familyName || '').trim().slice(0, 60);
+    if (clean) return clean;
+    var who = String(displayName || '').trim().slice(0, 45);
+    return who ? who + "'s family" : 'My family';
+  }
+
+  /** Finish-setup fallbacks for a signed-in user with no profile yet
+   *  (or, post-migration, a profile with zero memberships — see above). */
+  async function finishSetupParent(name, phone, familyName) {
     var session = await getSession();
     if (!session) return fail('You are signed out.');
-    return createFamilyFor(session.user, 'parent', phone || null, name || null);
+    if (await existingProfileNoMemberships()) {
+      var saved = await saveIdentityFromSetup(
+        { displayName: name || null, phone: phone || null });
+      if (!saved.ok) return saved;
+      return createAdditionalFamily(defaultFamilyName(familyName, name));
+    }
+    return createFamilyFor(session.user, 'parent', phone || null, name || null, familyName || null);
   }
   async function finishSetupCoparent(code, name) {
     var session = await getSession();
     if (!session) return fail('You are signed out.');
+    if (await existingProfileNoMemberships()) {
+      var saved = await saveIdentityFromSetup({ displayName: name || null });
+      if (!saved.ok) return saved;
+      return joinAdditionalFamily(code, 'coparent');
+    }
     return joinFamilyFor(session.user, 'coparent', { code: code, displayName: name || null });
   }
   async function finishSetupChild(args) {
     var session = await getSession();
     if (!session) return fail('You are signed out.');
+    if (await existingProfileNoMemberships()) {
+      var saved = await saveIdentityFromSetup(
+        { displayName: args.name || null, avatar: args.avatar || null });
+      if (!saved.ok) return saved;
+      return joinAdditionalFamily(args.code, 'child');
+    }
     return joinFamilyFor(session.user, 'child', {
       code: args.code, displayName: args.name, avatar: args.avatar
     });
@@ -557,10 +861,41 @@
     var session = await getSession();
     if (!session) return fail('You are signed out — sign in to finish setting up.');
     var existing = await loadContext();
-    if (existing && existing.profile) return { ok: true, alreadySetUp: true, profile: existing.profile };
+    if (existing && existing.profile &&
+        (!existing.multiFamily || (existing.memberships || []).length)) {
+      return { ok: true, alreadySetUp: true, profile: existing.profile, context: existing };
+    }
+    // Profile exists but zero memberships (see M5 note at finishSetup):
+    // create/join-family would refuse the existing profile.
+    if (existing && existing.multiFamily && existing.profile) {
+      if (!intent || intent.kind === 'parent') {
+        var savedP = await saveIdentityFromSetup(
+          { displayName: intent && intent.name, phone: intent && intent.phone });
+        if (!savedP.ok) return savedP;
+        return createAdditionalFamily(defaultFamilyName(
+          intent && intent.familyName, intent && intent.name));
+      }
+      if (intent.kind === 'coparent') {
+        var savedCo = await saveIdentityFromSetup(
+          { displayName: intent.name, phone: intent.phone });
+        if (!savedCo.ok) return savedCo;
+        var joinedAddCo = await joinAdditionalFamily(intent.code, 'coparent');
+        if (!joinedAddCo.ok) return joinedAddCo;
+        return { ok: true, pending: true, role: 'coparent' };
+      }
+      if (intent.kind === 'child') {
+        var savedKid = await saveIdentityFromSetup(
+          { displayName: intent.name, avatar: intent.avatar });
+        if (!savedKid.ok) return savedKid;
+        var joinedAddKid = await joinAdditionalFamily(intent.code, 'child');
+        if (!joinedAddKid.ok) return joinedAddKid;
+        return { ok: true, pending: true, role: 'child' };
+      }
+      return fail('Finish setting up your account first.');
+    }
     if (!intent || intent.kind === 'parent') {
       return createFamilyFor(session.user, 'parent',
-        intent && intent.phone, intent && intent.name);
+        intent && intent.phone, intent && intent.name, intent && intent.familyName);
     }
     if (intent.kind === 'coparent') {
       var joinedCo = await joinFamilyFor(session.user, 'coparent',
@@ -629,16 +964,23 @@
     };
   }
 
-  /** Grown-up only: mint a fresh linking code; the old one stops working. */
+  /** Grown-up only: mint a fresh linking code for the ACTIVE family. */
   async function rotateLinkingCode() {
     if (!isParentCtx()) {
       return fail('Only a grown-up can change the linking code.');
     }
-    var rpc = await callRpc('dada_rotate_linking_code', {});
+    var rpc = await callRpc('dada_rotate_linking_code', famArgs({}));
     if (rpc.missing) return fail(MIGRATION_PENDING);
     if (rpc.error) return fail(errMsg(rpc.error, 'Could not make a new linking code.'));
-    if (ctx.family && rpc.data && rpc.data.code) ctx.family.linking_code = rpc.data.code;
-    return { ok: true, code: rpc.data && rpc.data.code };
+    var code = rpc.data && rpc.data.code;
+    if (code) {
+      if (ctx.family) ctx.family.linking_code = code;
+      if (ctx.activeMembership) ctx.activeMembership.linking_code = code;
+      (ctx.memberships || []).forEach(function (m) {
+        if (m.family_id === ctx.activeFamilyId) m.linking_code = code;
+      });
+    }
+    return { ok: true, code: code };
   }
 
   async function reauth(password) {
@@ -660,6 +1002,8 @@
   async function deleteMyAccount(password) {
     var check = await reauth(password);
     if (!check.ok) return check;
+    // Account-level (guards span ALL the person's families), so no
+    // p_family_id here even post-migration.
     var rpc = await callRpc('dada_delete_my_account', {});
     if (rpc.missing) return fail(MIGRATION_PENDING);
     if (rpc.error) return fail(errMsg(rpc.error, 'Could not delete this account.'));
@@ -668,43 +1012,61 @@
     return { ok: true };
   }
 
-  /** Grown-up removes a child account; Bucks return to the vault (RPC). */
-  async function deleteChildAccount(childId, password) {
-    if (!isParentCtx()) {
-      return fail('Only a grown-up can remove a child account.');
+  /**
+   * Remove a member from the ACTIVE family (password re-checked).
+   * Post-migration this is dada_remove_member: the person leaves THIS
+   * family (child Bucks return to this vault); their account is
+   * deleted only if they belong to no other family — the result's
+   * removedAccount says which happened, for honest UI copy.
+   * Pre-migration the legacy RPCs delete the account outright.
+   * Co-parent removal stays admin-only either way.
+   */
+  async function removeMember(memberId, password, kind) {
+    if (kind === 'child') {
+      if (!isParentCtx()) {
+        return fail('Only a grown-up can remove a child account.');
+      }
+    } else {
+      if (!isAdminCtx()) {
+        return fail('Only the family admin (the parent who created the family) can remove a co-parent.');
+      }
+      if (ctx.profile.id === memberId) {
+        return fail('You cannot remove your own admin account here.');
+      }
     }
     var check = await reauth(password);
     if (!check.ok) return check;
-    var rpc = await callRpc('dada_delete_child_account', { p_child_id: childId });
-    if (rpc.missing) return fail(MIGRATION_PENDING);
-    if (rpc.error) return fail(errMsg(rpc.error, 'Could not remove that child account.'));
+    if (isMultiCtx()) {
+      var rpc = await callRpc('dada_remove_member', {
+        p_family_id: ctx.activeFamilyId, p_user_id: memberId
+      });
+      if (rpc.missing) return fail(MIGRATION_PENDING);
+      if (rpc.error) return fail(errMsg(rpc.error, 'Could not remove that member.'));
+      ctx = await loadContext();
+      return { ok: true, suggestRotate: true,
+               removedAccount: !!(rpc.data && rpc.data.removed_account) };
+    }
+    var legacy = kind === 'child'
+      ? await callRpc('dada_delete_child_account', { p_child_id: memberId })
+      : await callRpc('dada_remove_coparent', { p_member_id: memberId });
+    if (legacy.missing) return fail(MIGRATION_PENDING);
+    if (legacy.error) {
+      return fail(errMsg(legacy.error, kind === 'child'
+        ? 'Could not remove that child account.'
+        : 'Could not remove that co-parent.'));
+    }
     ctx = await loadContext();
-    return { ok: true };
+    return { ok: true, suggestRotate: true, removedAccount: true };
   }
 
-  /**
-   * Family ADMIN (founding parent) removes a co-parent account entirely
-   * — e.g. a stranger who joined through a leaked linking code and was
-   * accepted by mistake. Deletes the auth account server-side (RPC), so
-   * they cannot sign back in; suggestRotate reminds the UI to offer a
-   * fresh linking code, since the removed person knew the old one.
-   * No direct-write fallback: only the RPC can delete an auth account,
-   * so pre-migration this fails plainly. Co-parents cannot do this.
-   */
+  /** Grown-up removes a child from the active family. */
+  async function deleteChildAccount(childId, password) {
+    return removeMember(childId, password, 'child');
+  }
+
+  /** Family ADMIN removes a co-parent from the active family. */
   async function removeCoparent(memberId, password) {
-    if (!isAdminCtx()) {
-      return fail('Only the family admin (the parent who created the family) can remove a co-parent.');
-    }
-    if (ctx.profile.id === memberId) {
-      return fail('You cannot remove your own admin account here.');
-    }
-    var check = await reauth(password);
-    if (!check.ok) return check;
-    var rpc = await callRpc('dada_remove_coparent', { p_member_id: memberId });
-    if (rpc.missing) return fail(MIGRATION_PENDING);
-    if (rpc.error) return fail(errMsg(rpc.error, 'Could not remove that co-parent.'));
-    ctx = await loadContext();
-    return { ok: true, suggestRotate: true };
+    return removeMember(memberId, password, 'coparent');
   }
 
   /* --------------------------------------------------- low-level readers */
@@ -713,13 +1075,20 @@
   // so the app degrades gracefully in the gap between deploy and migration.
   var savingsSchemaReady = false;
 
-  async function fetchChildState(childId) {
-    var res = await sb.from('child_state').select('*').eq('child_id', childId).maybeSingle();
+  // child_state / daily_state / task_progress gain family_id in the
+  // multi-family migration (one row per child PER family). Reads add
+  // the family filter only post-migration — pre-migration the column
+  // may not exist and queries stay exactly as they were.
+  async function fetchChildState(childId, familyId) {
+    var q = sb.from('child_state').select('*').eq('child_id', childId);
+    if (isMultiCtx()) q = q.eq('family_id', familyId || ctx.activeFamilyId);
+    var res = await q.maybeSingle();
     if (res.error) throw new Error(res.error.message);
     var row = res.data || { child_id: childId, balance: 0 };
     if ('savings' in row) savingsSchemaReady = true;
     return {
       child_id: row.child_id || childId,
+      family_id: row.family_id || familyId || null,
       balance: row.balance || 0,
       savings: row.savings || 0,
       interestThrough: row.interest_through || null
@@ -727,8 +1096,10 @@
   }
 
   /** Patch a child's state row (balance / savings / interest_through). */
-  async function saveChildState(childId, patch) {
-    var res = await sb.from('child_state').update(patch).eq('child_id', childId);
+  async function saveChildState(childId, patch, familyId) {
+    var q = sb.from('child_state').update(patch).eq('child_id', childId);
+    if (isMultiCtx()) q = q.eq('family_id', familyId || ctx.activeFamilyId);
+    var res = await q;
     if (res.error) throw new Error(res.error.message);
   }
 
@@ -739,24 +1110,32 @@
     return { family_id: row.family_id || fid, vault: row.vault, vaultCap: row.vault_cap || VAULT_CAP };
   }
 
-  async function fetchDaily(childId, day) {
-    var res = await sb.from('daily_state').select('*')
-      .eq('child_id', childId).eq('day', day).maybeSingle();
+  async function fetchDaily(childId, day, familyId) {
+    var q = sb.from('daily_state').select('*')
+      .eq('child_id', childId).eq('day', day);
+    if (isMultiCtx()) q = q.eq('family_id', familyId || ctx.activeFamilyId);
+    var res = await q.maybeSingle();
     if (res.error) throw new Error(res.error.message);
-    return res.data || { child_id: childId, day: day, strikes: 0, earned_today: 0, forfeited: false };
+    return res.data || { child_id: childId, family_id: familyId || null,
+                         day: day, strikes: 0, earned_today: 0, forfeited: false };
   }
 
   async function saveDaily(daily) {
-    var res = await sb.from('daily_state').upsert({
+    var row = {
       child_id: daily.child_id, day: daily.day,
       strikes: daily.strikes, earned_today: daily.earned_today, forfeited: daily.forfeited
-    }, { onConflict: 'child_id,day' });
+    };
+    if (isMultiCtx()) row.family_id = daily.family_id || ctx.activeFamilyId;
+    var res = await sb.from('daily_state').upsert(row,
+      { onConflict: isMultiCtx() ? 'child_id,family_id,day' : 'child_id,day' });
     if (res.error) throw new Error(res.error.message);
   }
 
-  async function setBalance(childId, balance) {
-    var res = await sb.from('child_state')
-      .upsert({ child_id: childId, balance: balance }, { onConflict: 'child_id' });
+  async function setBalance(childId, balance, familyId) {
+    var row = { child_id: childId, balance: balance };
+    if (isMultiCtx()) row.family_id = familyId || ctx.activeFamilyId;
+    var res = await sb.from('child_state').upsert(row,
+      { onConflict: isMultiCtx() ? 'child_id,family_id' : 'child_id' });
     if (res.error) throw new Error(res.error.message);
   }
 
@@ -787,9 +1166,11 @@
   }
 
   // One pending request (with its lines) for a child, or null.
-  async function fetchPendingRequest(childId) {
-    var res = await sb.from('spend_requests').select('*')
-      .eq('child_id', childId).eq('status', 'pending')
+  async function fetchPendingRequest(childId, familyId) {
+    var q = sb.from('spend_requests').select('*')
+      .eq('child_id', childId).eq('status', 'pending');
+    if (isMultiCtx()) q = q.eq('family_id', familyId || ctx.activeFamilyId);
+    var res = await q
       .order('created_at', { ascending: true }).limit(1);
     if (res.error) throw new Error(res.error.message);
     if (!res.data || !res.data.length) return null;
@@ -840,15 +1221,15 @@
    * is recorded per catch-up. Any failure (e.g. the migration hasn't run
    * yet) is swallowed — interest simply tries again on the next load.
    */
-  async function applyInterestDirect(childId) {
-    var fid = familyId();
+  async function applyInterestDirect(childId, famId) {
+    var fid = famId || familyId();
     if (!fid) return;
     try {
-      var cs = await fetchChildState(childId);
+      var cs = await fetchChildState(childId, fid);
       var today = todayKey();
       if (!cs.interestThrough) {
         if (savingsSchemaReady) {
-          await saveChildState(childId, { interest_through: today });
+          await saveChildState(childId, { interest_through: today }, fid);
         }
         return;
       }
@@ -866,7 +1247,7 @@
         vault -= pay;
         totalPaid += pay;
       }
-      await saveChildState(childId, { savings: savings, interest_through: today });
+      await saveChildState(childId, { savings: savings, interest_through: today }, fid);
       if (totalPaid > 0) {
         await setVault(fid, vault);
         await addTransaction(fid, childId, INTEREST_LABEL, totalPaid);
@@ -880,8 +1261,8 @@
    * Blocked while a spend request is pending (the balance is spoken
    * for). Records a transaction either way.
    */
-  async function moveSavingsDirect(childId, amount, direction) {
-    var fid = familyId();
+  async function moveSavingsDirect(childId, amount, direction, famId) {
+    var fid = famId || familyId();
     amount = Math.floor(Number(amount) || 0);
     if (!savingsSchemaReady) {
       return fail('Savings is still being set up — try again in a minute!');
@@ -890,24 +1271,24 @@
     if (ctx && ctx.profile && ctx.profile.role === 'child' && childId !== ctx.profile.id) {
       return fail('You can only move your own Bucks.');
     }
-    var pending = await fetchPendingRequest(childId);
+    var pending = await fetchPendingRequest(childId, fid);
     if (pending) return fail('Wait until a grown-up answers your spend request first!');
 
-    var cs = await fetchChildState(childId);
+    var cs = await fetchChildState(childId, fid);
     if (direction === 'in') {
       if (amount > cs.balance) return fail('You only have ' + cs.balance + ' Bucks to save.');
       await saveChildState(childId, {
         balance: cs.balance - amount,
         savings: cs.savings + amount,
         interest_through: cs.interestThrough || todayKey()
-      });
+      }, fid);
       await addTransaction(fid, childId, 'Put into savings 🐷', -amount);
     } else {
       if (amount > cs.savings) return fail('You only have ' + cs.savings + ' Bucks in savings.');
       await saveChildState(childId, {
         balance: cs.balance + amount,
         savings: cs.savings - amount
-      });
+      }, fid);
       await addTransaction(fid, childId, 'Took out of savings 🐷', amount);
     }
     return { ok: true };
@@ -922,33 +1303,45 @@
    *     progress:{counts}, day:{strikes,earnedToday,forfeited},
    *     pendingRequest, transactions[] }
    */
-  async function loadSnapshot(childId) {
-    var fid = familyId();
+  async function loadSnapshot(childId, famId) {
+    var fid = famId || familyId();
     var day = todayKey();
 
     // Savings interest catches up first, so every number below is fresh.
-    await applyInterest(childId);
+    await applyInterest(childId, fid);
 
     var childProfile = null;
-    (ctx.children || []).forEach(function (c) { if (c.id === childId) childProfile = c; });
+    if (fid === (ctx && ctx.activeFamilyId)) {
+      (ctx.children || []).forEach(function (c) { if (c.id === childId) childProfile = c; });
+    }
+    if (!childProfile && ctx && ctx.profile && ctx.profile.id === childId) {
+      childProfile = ctx.profile;
+    }
     if (!childProfile) {
       var pRes = await sb.from('profiles').select('*').eq('id', childId).maybeSingle();
       if (pRes.error) throw new Error(pRes.error.message);
       childProfile = pRes.data;
     }
 
+    var progQ = sb.from('task_progress').select('*').eq('child_id', childId).eq('day', day);
+    var txQ = sb.from('transactions').select('*').eq('child_id', childId);
+    var interestQ = sb.from('transactions').select('amount').eq('child_id', childId)
+      .eq('label', INTEREST_LABEL);
+    if (isMultiCtx()) {
+      progQ = progQ.eq('family_id', fid);
+      txQ = txQ.eq('family_id', fid);
+      interestQ = interestQ.eq('family_id', fid);
+    }
     var results = await Promise.all([
       fetchFamilyState(fid),
-      fetchChildState(childId),
+      fetchChildState(childId, fid),
       fetchTasks(fid),
       fetchSpendItems(fid),
-      sb.from('task_progress').select('*').eq('child_id', childId).eq('day', day),
-      fetchDaily(childId, day),
-      fetchPendingRequest(childId),
-      sb.from('transactions').select('*').eq('child_id', childId)
-        .order('created_at', { ascending: false }).limit(50),
-      sb.from('transactions').select('amount').eq('child_id', childId)
-        .eq('label', INTEREST_LABEL)
+      progQ,
+      fetchDaily(childId, day, fid),
+      fetchPendingRequest(childId, fid),
+      txQ.order('created_at', { ascending: false }).limit(50),
+      interestQ
     ]);
     var famState = results[0], childState = results[1], tasks = results[2],
         items = results[3], progRes = results[4], daily = results[5],
@@ -962,7 +1355,15 @@
     var counts = {};
     (progRes.data || []).forEach(function (row) { counts[row.task_id] = row.count; });
 
+    var famName = null;
+    (ctx.memberships || []).forEach(function (m) {
+      if (m.family_id === fid) famName = m.name;
+    });
+    if (!famName && ctx.family && ctx.family.id === fid) famName = ctx.family.name;
+
     return {
+      familyId: fid,
+      familyName: famName,
       vault: famState.vault,
       vaultCap: famState.vaultCap,
       childBalance: childState.balance,
@@ -1015,27 +1416,31 @@
     var task = taskRes.data;
     if (!task) return fail('Task not found.');
 
-    var daily = await fetchDaily(childId, day);
+    var daily = await fetchDaily(childId, day, fid);
     if (daily.forfeited || daily.strikes >= MAX_STRIKES) {
       return fail('No more earning today — 3 strikes. A grown-up can reset strikes.');
     }
 
-    var progRes = await sb.from('task_progress').select('*')
-      .eq('child_id', childId).eq('task_id', taskId).eq('day', day).maybeSingle();
+    var progQ = sb.from('task_progress').select('*')
+      .eq('child_id', childId).eq('task_id', taskId).eq('day', day);
+    if (isMultiCtx()) progQ = progQ.eq('family_id', fid);
+    var progRes = await progQ.maybeSingle();
     if (progRes.error) return fail(progRes.error.message);
     var count = progRes.data ? progRes.data.count : 0;
     if (count >= task.daily_max) return fail('All done for today! 🎉');
 
     var famState = await fetchFamilyState(fid);
     if (famState.vault < task.payout) return fail('The vault is empty!');
-    var childState = await fetchChildState(childId);
+    var childState = await fetchChildState(childId, fid);
 
-    var up = await sb.from('task_progress').upsert(
-      { child_id: childId, task_id: taskId, day: day, count: count + 1 },
+    var progRow = { child_id: childId, task_id: taskId, day: day, count: count + 1 };
+    if (isMultiCtx()) progRow.family_id = fid;
+    var up = await sb.from('task_progress').upsert(progRow,
       { onConflict: 'child_id,task_id,day' });
     if (up.error) return fail(up.error.message);
     await setVault(fid, famState.vault - task.payout);
-    await setBalance(childId, childState.balance + task.payout);
+    await setBalance(childId, childState.balance + task.payout, fid);
+    daily.family_id = fid;
     daily.earned_today += task.payout;
     await saveDaily(daily);
     await addTransaction(fid, childId, task.name, task.payout);
@@ -1052,29 +1457,33 @@
     var task = taskRes.data;
     if (!task) return fail('Task not found.');
 
-    var dailyCheck = await fetchDaily(childId, day);
+    var dailyCheck = await fetchDaily(childId, day, fid);
     if (dailyCheck.forfeited) {
       return fail('Today’s earnings were already forfeited — nothing to undo.');
     }
-    var progRes = await sb.from('task_progress').select('*')
-      .eq('child_id', childId).eq('task_id', taskId).eq('day', day).maybeSingle();
+    var progQ = sb.from('task_progress').select('*')
+      .eq('child_id', childId).eq('task_id', taskId).eq('day', day);
+    if (isMultiCtx()) progQ = progQ.eq('family_id', fid);
+    var progRes = await progQ.maybeSingle();
     if (progRes.error) return fail(progRes.error.message);
     var count = progRes.data ? progRes.data.count : 0;
     if (count <= 0) return fail('Nothing to undo.');
 
-    var childState = await fetchChildState(childId);
+    var childState = await fetchChildState(childId, fid);
     if (childState.balance < task.payout) {
       return fail('Those Bucks were already spent — cannot undo.');
     }
     var famState = await fetchFamilyState(fid);
-    var daily = await fetchDaily(childId, day);
+    var daily = await fetchDaily(childId, day, fid);
 
-    var up = await sb.from('task_progress').upsert(
-      { child_id: childId, task_id: taskId, day: day, count: count - 1 },
+    var progRow = { child_id: childId, task_id: taskId, day: day, count: count - 1 };
+    if (isMultiCtx()) progRow.family_id = fid;
+    var up = await sb.from('task_progress').upsert(progRow,
       { onConflict: 'child_id,task_id,day' });
     if (up.error) return fail(up.error.message);
     await setVault(fid, famState.vault + task.payout);
-    await setBalance(childId, childState.balance - task.payout);
+    await setBalance(childId, childState.balance - task.payout, fid);
+    daily.family_id = fid;
     daily.earned_today = Math.max(0, daily.earned_today - task.payout);
     await saveDaily(daily);
     await addTransaction(fid, childId, 'Undo: ' + task.name, -task.payout);
@@ -1090,17 +1499,18 @@
   async function addStrikeDirect(childId) {
     var fid = familyId();
     var day = todayKey();
-    var daily = await fetchDaily(childId, day);
+    var daily = await fetchDaily(childId, day, fid);
+    daily.family_id = fid;
     if (daily.strikes >= MAX_STRIKES) return fail('Already at 3 strikes today.');
     daily.strikes += 1;
 
     var forfeitedAmount = 0;
     if (daily.strikes >= MAX_STRIKES && !daily.forfeited) {
-      var childState = await fetchChildState(childId);
+      var childState = await fetchChildState(childId, fid);
       var famState = await fetchFamilyState(fid);
       forfeitedAmount = Math.min(daily.earned_today, childState.balance);
       if (forfeitedAmount > 0) {
-        await setBalance(childId, childState.balance - forfeitedAmount);
+        await setBalance(childId, childState.balance - forfeitedAmount, fid);
         await setVault(fid, famState.vault + forfeitedAmount);
         await addTransaction(fid, childId, "Strike 3 — today's earnings forfeited", -forfeitedAmount);
       }
@@ -1116,7 +1526,8 @@
    * (Forfeited earnings are NOT restored — that is the consequence.)
    */
   async function resetStrikesDirect(childId) {
-    var daily = await fetchDaily(childId, todayKey());
+    var daily = await fetchDaily(childId, todayKey(), familyId());
+    daily.family_id = familyId();
     daily.strikes = 0;
     daily.forfeited = false;
     await saveDaily(daily);
@@ -1134,7 +1545,7 @@
     var childId = ctx && ctx.profile ? ctx.profile.id : null;
     if (!childId) return fail('You are signed out.');
 
-    var existing = await fetchPendingRequest(childId);
+    var existing = await fetchPendingRequest(childId, fid);
     if (existing) return fail('A request is already waiting for a grown-up!');
     if (!lines || !lines.length) return fail('Pick something first!');
 
@@ -1156,7 +1567,7 @@
     }
     if (!built.length) return fail('Pick something first!');
 
-    var childState = await fetchChildState(childId);
+    var childState = await fetchChildState(childId, fid);
     if (total > childState.balance) {
       return fail('That costs ' + total + ' DB but you have ' + childState.balance + ' DB.');
     }
@@ -1183,8 +1594,13 @@
     if (res.error) throw new Error(res.error.message);
 
     var childById = {};
-    var profRes = await sb.from('profiles').select('*').eq('family_id', fid).eq('role', 'child');
-    if (!profRes.error) (profRes.data || []).forEach(function (p) { childById[p.id] = p; });
+    if (isMultiCtx()) {
+      var members = await fetchMembersForFamily(fid, { role: 'child' });
+      members.forEach(function (p) { childById[p.id] = p; });
+    } else {
+      var profRes = await sb.from('profiles').select('*').eq('family_id', fid).eq('role', 'child');
+      if (!profRes.error) (profRes.data || []).forEach(function (p) { childById[p.id] = p; });
+    }
 
     var out = [];
     for (var i = 0; i < (res.data || []).length; i++) {
@@ -1210,20 +1626,21 @@
    * to the vault, record one spend transaction per line.
    */
   async function approveRequestDirect(requestId) {
-    var fid = familyId();
+    var fid = familyId(); // refined from the request row below
     var reqRes = await sb.from('spend_requests').select('*').eq('id', requestId).maybeSingle();
     if (reqRes.error) return fail(reqRes.error.message);
     var req = reqRes.data;
     if (!req || req.status !== 'pending') return fail('No pending request.');
 
+    fid = req.family_id || fid;
     var hydrated = await hydrateRequest(req);
-    var childState = await fetchChildState(req.child_id);
+    var childState = await fetchChildState(req.child_id, fid);
     if (hydrated.total > childState.balance) {
       return fail('Balance changed — not enough Bucks to approve this.');
     }
     var famState = await fetchFamilyState(fid);
 
-    await setBalance(req.child_id, childState.balance - hydrated.total);
+    await setBalance(req.child_id, childState.balance - hydrated.total, fid);
     await setVault(fid, famState.vault + hydrated.total);
     for (var i = 0; i < hydrated.lines.length; i++) {
       var line = hydrated.lines[i];
@@ -1250,9 +1667,10 @@
   }
 
   /* --------------------------------------------------- family members */
-  /** Everyone in the family (grown-up view): admin, co-parents, children. */
+  /** Everyone in the ACTIVE family (grown-up view). */
   async function listFamilyMembers() {
     if (!isParentCtx()) return [];
+    if (isMultiCtx()) return fetchMembersForFamily(ctx.activeFamilyId, {});
     var res = await sb.from('profiles').select('*')
       .eq('family_id', familyId())
       .order('created_at', { ascending: true });
@@ -1260,9 +1678,13 @@
     return res.data || [];
   }
 
-  /** Pending link requests: children AND co-parents waiting for a yes. */
+  /** Pending link requests in the ACTIVE family: children AND co-parents. */
   async function listPendingMembers() {
     if (!isParentCtx()) return [];
+    if (isMultiCtx()) {
+      return fetchMembersForFamily(ctx.activeFamilyId,
+        { roles: ['child', 'coparent'], status: 'pending' });
+    }
     var res = await sb.from('profiles').select('*')
       .eq('family_id', familyId()).eq('link_status', 'pending')
       .in('role', ['child', 'coparent'])
@@ -1288,6 +1710,13 @@
   }
 
   async function fetchPendingMember(memberId) {
+    if (isMultiCtx()) {
+      var members = await fetchMembersForFamily(ctx.activeFamilyId,
+        { roles: ['child', 'coparent'], status: 'pending' });
+      var found = null;
+      members.forEach(function (m) { if (m.id === memberId) found = m; });
+      return found;
+    }
     var check = await sb.from('profiles').select('*').eq('id', memberId).maybeSingle();
     if (check.error || !check.data || check.data.link_status !== 'pending' ||
         check.data.family_id !== familyId() ||
@@ -1451,6 +1880,7 @@
     var res = await sb.from('profiles').update(update).eq('id', ctx.user.id);
     if (res.error) return fail(res.error.message);
     if (ctx.profile) Object.assign(ctx.profile, update);
+    if (ctx.identity) Object.assign(ctx.identity, update);
     (ctx.children || []).forEach(function (c) {
       if (c.id === ctx.user.id) Object.assign(c, update);
     });
@@ -1474,7 +1904,7 @@
     var famState = await fetchFamilyState(fid);
     var outThere = famState.vault;
     for (var i = 0; i < (ctx.children || []).length; i++) {
-      var cs = await fetchChildState(ctx.children[i].id);
+      var cs = await fetchChildState(ctx.children[i].id, fid);
       outThere += cs.balance + cs.savings;
     }
     if (newCap < outThere) {
@@ -1501,10 +1931,16 @@
     await sb.from('transactions').delete().eq('family_id', fid);
     for (var i = 0; i < (ctx.children || []).length; i++) {
       var childId = ctx.children[i].id;
-      await sb.from('task_progress').delete().eq('child_id', childId);
-      await sb.from('daily_state').delete().eq('child_id', childId);
-      await setBalance(childId, 0);
-      try { await saveChildState(childId, { savings: 0, interest_through: null }); } catch (e) {}
+      var progDel = sb.from('task_progress').delete().eq('child_id', childId);
+      var dailyDel = sb.from('daily_state').delete().eq('child_id', childId);
+      if (isMultiCtx()) {
+        progDel = progDel.eq('family_id', fid);
+        dailyDel = dailyDel.eq('family_id', fid);
+      }
+      await progDel;
+      await dailyDel;
+      await setBalance(childId, 0, fid);
+      try { await saveChildState(childId, { savings: 0, interest_through: null }, fid); } catch (e) {}
     }
     await setVault(fid, famState.vaultCap);
     return { ok: true };
@@ -1523,7 +1959,38 @@
   function subscribe(cb) {
     if (!ctx || !ctx.profile) return function () {};
     var channels = [];
-    if (ctx.profile.role === 'child') {
+    if (isMultiCtx() && ctx.activeMembership &&
+        ctx.activeMembership.link_status === 'active') {
+      if (ctx.activeMembership.role === 'child') {
+        // Kid: every pocket at once — own requests, own balances in
+        // all families, and own memberships (a pending pocket being
+        // approved shows up without a reload).
+        var ownId = ctx.profile.id;
+        channels.push(
+          sb.channel('dada-kid-' + ownId)
+            .on('postgres_changes',
+              { event: '*', schema: 'public', table: 'spend_requests', filter: 'child_id=eq.' + ownId }, cb)
+            .on('postgres_changes',
+              { event: '*', schema: 'public', table: 'child_state', filter: 'child_id=eq.' + ownId }, cb)
+            .on('postgres_changes',
+              { event: '*', schema: 'public', table: 'memberships', filter: 'user_id=eq.' + ownId }, cb)
+            .subscribe()
+        );
+      } else {
+        // Grown-up: scoped to the ACTIVE family only.
+        var afid = ctx.activeFamilyId;
+        channels.push(
+          sb.channel('dada-family-' + afid)
+            .on('postgres_changes',
+              { event: '*', schema: 'public', table: 'spend_requests', filter: 'family_id=eq.' + afid }, cb)
+            .on('postgres_changes',
+              { event: '*', schema: 'public', table: 'memberships', filter: 'family_id=eq.' + afid }, cb)
+            .on('postgres_changes',
+              { event: '*', schema: 'public', table: 'child_state', filter: 'family_id=eq.' + afid }, cb)
+            .subscribe()
+        );
+      }
+    } else if (ctx.profile.role === 'child') {
       var childId = ctx.profile.id;
       channels.push(
         sb.channel('dada-kid-' + childId)
@@ -1554,23 +2021,29 @@
   // Each wrapper calls the security-definer RPC (role-checked, atomic).
   // ONLY a missing-function error falls back to the *Direct path above,
   // which is the pre-migration behavior. See header note.
-  async function applyInterest(childId) {
+  async function applyInterest(childId, familyId) {
     var rpc = await callRpc('dada_apply_interest',
-      { p_child_id: childId, p_today: todayKey() });
-    if (rpc.missing) return applyInterestDirect(childId);
+      famArgs({ p_child_id: childId, p_today: todayKey() }, familyId));
+    if (rpc.missing) {
+      if (isMultiCtx()) return; // swallowed; retries next load
+      return applyInterestDirect(childId, familyId);
+    }
     if (!rpc.error) savingsSchemaReady = true;
     // Errors are swallowed like the direct path: interest retries next load.
   }
 
-  async function moveSavings(childId, amount, direction) {
+  async function moveSavings(childId, amount, direction, familyId) {
     amount = Math.floor(Number(amount) || 0);
     if (!amount || amount <= 0) return fail('Pick how many Bucks first!');
     if (ctx && ctx.profile && ctx.profile.role === 'child' && childId !== ctx.profile.id) {
       return fail('You can only move your own Bucks.');
     }
     var rpc = await callRpc('dada_move_savings',
-      { p_child_id: childId, p_amount: amount, p_direction: direction });
-    if (rpc.missing) return moveSavingsDirect(childId, amount, direction);
+      famArgs({ p_child_id: childId, p_amount: amount, p_direction: direction }, familyId));
+    if (rpc.missing) {
+      if (isMultiCtx()) return rpcMissingFail();
+      return moveSavingsDirect(childId, amount, direction, familyId);
+    }
     if (rpc.error) return fail(errMsg(rpc.error, 'Could not move those Bucks.'));
     return { ok: true };
   }
@@ -1578,8 +2051,8 @@
   async function earn(childId, taskId) {
     if (!isParentCtx()) return fail('Only a grown-up can record earning.');
     var rpc = await callRpc('dada_earn',
-      { p_child_id: childId, p_task_id: taskId, p_day: todayKey() });
-    if (rpc.missing) return earnDirect(childId, taskId);
+      famArgs({ p_child_id: childId, p_task_id: taskId, p_day: todayKey() }));
+    if (rpc.missing) return isMultiCtx() ? rpcMissingFail() : earnDirect(childId, taskId);
     if (rpc.error) return fail(errMsg(rpc.error, 'Could not record that job.'));
     return { ok: true, payout: rpc.data && rpc.data.payout };
   }
@@ -1587,8 +2060,8 @@
   async function unearn(childId, taskId) {
     if (!isParentCtx()) return fail('Only a grown-up can undo earning.');
     var rpc = await callRpc('dada_unearn',
-      { p_child_id: childId, p_task_id: taskId, p_day: todayKey() });
-    if (rpc.missing) return unearnDirect(childId, taskId);
+      famArgs({ p_child_id: childId, p_task_id: taskId, p_day: todayKey() }));
+    if (rpc.missing) return isMultiCtx() ? rpcMissingFail() : unearnDirect(childId, taskId);
     if (rpc.error) return fail(errMsg(rpc.error, 'Could not undo that job.'));
     return { ok: true };
   }
@@ -1596,8 +2069,8 @@
   async function addStrike(childId) {
     if (!isParentCtx()) return fail('Only a grown-up can add a strike.');
     var rpc = await callRpc('dada_add_strike',
-      { p_child_id: childId, p_day: todayKey() });
-    if (rpc.missing) return addStrikeDirect(childId);
+      famArgs({ p_child_id: childId, p_day: todayKey() }));
+    if (rpc.missing) return isMultiCtx() ? rpcMissingFail() : addStrikeDirect(childId);
     if (rpc.error) return fail(errMsg(rpc.error, 'Could not add that strike.'));
     return { ok: true, strikes: rpc.data && rpc.data.strikes,
              forfeitedAmount: (rpc.data && rpc.data.forfeited_amount) || 0 };
@@ -1606,8 +2079,8 @@
   async function resetStrikes(childId) {
     if (!isParentCtx()) return fail('Only a grown-up can reset strikes.');
     var rpc = await callRpc('dada_reset_strikes',
-      { p_child_id: childId, p_day: todayKey() });
-    if (rpc.missing) return resetStrikesDirect(childId);
+      famArgs({ p_child_id: childId, p_day: todayKey() }));
+    if (rpc.missing) return isMultiCtx() ? rpcMissingFail() : resetStrikesDirect(childId);
     if (rpc.error) return fail(errMsg(rpc.error, 'Could not reset strikes.'));
     return { ok: true };
   }
@@ -1619,24 +2092,24 @@
     var rpcLines = (lines || []).map(function (l) {
       return { item_id: l.itemId, qty: Math.floor(Number(l.qty) || 0) };
     });
-    var rpc = await callRpc('dada_create_spend_request', { p_lines: rpcLines });
-    if (rpc.missing) return createRequestDirect(lines);
+    var rpc = await callRpc('dada_create_spend_request', famArgs({ p_lines: rpcLines }));
+    if (rpc.missing) return isMultiCtx() ? rpcMissingFail() : createRequestDirect(lines);
     if (rpc.error) return fail(errMsg(rpc.error, 'Could not send the request.'));
     return { ok: true, total: rpc.data && rpc.data.total };
   }
 
   async function approveRequest(requestId) {
     if (!isParentCtx()) return fail('Only a grown-up can approve requests.');
-    var rpc = await callRpc('dada_approve_request', { p_request_id: requestId });
-    if (rpc.missing) return approveRequestDirect(requestId);
+    var rpc = await callRpc('dada_approve_request', famArgs({ p_request_id: requestId }));
+    if (rpc.missing) return isMultiCtx() ? rpcMissingFail() : approveRequestDirect(requestId);
     if (rpc.error) return fail(errMsg(rpc.error, 'Could not approve that request.'));
     return { ok: true, total: rpc.data && rpc.data.total };
   }
 
   async function denyRequest(requestId) {
     if (!isParentCtx()) return fail('Only a grown-up can deny requests.');
-    var rpc = await callRpc('dada_deny_request', { p_request_id: requestId });
-    if (rpc.missing) return denyRequestDirect(requestId);
+    var rpc = await callRpc('dada_deny_request', famArgs({ p_request_id: requestId }));
+    if (rpc.missing) return isMultiCtx() ? rpcMissingFail() : denyRequestDirect(requestId);
     if (rpc.error) return fail(errMsg(rpc.error, 'Could not deny that request.'));
     return { ok: true };
   }
@@ -1648,12 +2121,12 @@
     if (!canDecideLink(target)) {
       return fail('Only the family admin can approve a co-parent.');
     }
-    var rpc = await callRpc('dada_confirm_member', { p_member_id: memberId });
-    if (rpc.missing && target.role === 'child') {
+    var rpc = await callRpc('dada_confirm_member', famArgs({ p_member_id: memberId }));
+    if (rpc.missing && !isMultiCtx() && target.role === 'child') {
       // Older migration (child-only RPC) applied, newer one not yet.
       rpc = await callRpc('dada_confirm_child', { p_child_id: memberId });
     }
-    if (rpc.missing) return confirmMemberDirect(memberId);
+    if (rpc.missing) return isMultiCtx() ? rpcMissingFail() : confirmMemberDirect(memberId);
     if (rpc.error) return fail(errMsg(rpc.error, 'Could not confirm that link request.'));
     ctx = await loadContext();
     return { ok: true, role: target.role };
@@ -1666,11 +2139,11 @@
     if (!canDecideLink(target)) {
       return fail('Only the family admin can decline a co-parent.');
     }
-    var rpc = await callRpc('dada_decline_member', { p_member_id: memberId });
-    if (rpc.missing && target.role === 'child') {
+    var rpc = await callRpc('dada_decline_member', famArgs({ p_member_id: memberId }));
+    if (rpc.missing && !isMultiCtx() && target.role === 'child') {
       rpc = await callRpc('dada_decline_child', { p_child_id: memberId });
     }
-    if (rpc.missing) return declineMemberDirect(memberId);
+    if (rpc.missing) return isMultiCtx() ? rpcMissingFail() : declineMemberDirect(memberId);
     if (rpc.error) return fail(errMsg(rpc.error, 'Could not decline that link request.'));
     return { ok: true, role: target.role };
   }
@@ -1681,13 +2154,13 @@
 
   async function addTask(name, icon, payout, max) {
     if (!isParentCtx()) return fail('Only a grown-up can manage tasks.');
-    var rpc = await callRpc('dada_add_task', {
+    var rpc = await callRpc('dada_add_task', famArgs({
       p_name: String(name || '').trim().slice(0, 80),
       p_icon: String(icon || '⭐').trim().slice(0, 16) || '⭐',
       p_payout: Math.floor(Number(payout) || 0),
       p_daily_max: Math.floor(Number(max) || 0)
-    });
-    if (rpc.missing) return addTaskDirect(name, icon, payout, max);
+    }));
+    if (rpc.missing) return isMultiCtx() ? rpcMissingFail() : addTaskDirect(name, icon, payout, max);
     if (rpc.error) return fail(errMsg(rpc.error, 'Could not add that task.'));
     return { ok: true, task: { id: rpc.data && rpc.data.id } };
   }
@@ -1696,14 +2169,14 @@
     if (!isParentCtx()) return fail('Only a grown-up can manage tasks.');
     var own = await checkCatalogOwnership('tasks', id, 'task');
     if (!own.ok) return own;
-    var rpc = await callRpc('dada_update_task', {
+    var rpc = await callRpc('dada_update_task', famArgs({
       p_id: id,
       p_name: patch.name != null ? String(patch.name).trim().slice(0, 80) : null,
       p_icon: patch.icon != null ? String(patch.icon).trim().slice(0, 16) : null,
       p_payout: patch.payout != null ? Math.floor(Number(patch.payout) || 0) : null,
       p_daily_max: patch.max != null ? Math.floor(Number(patch.max) || 0) : null
-    });
-    if (rpc.missing) return updateTaskDirect(id, patch);
+    }));
+    if (rpc.missing) return isMultiCtx() ? rpcMissingFail() : updateTaskDirect(id, patch);
     if (rpc.error) return fail(errMsg(rpc.error, 'Could not save that task.'));
     return { ok: true };
   }
@@ -1712,22 +2185,22 @@
     if (!isParentCtx()) return fail('Only a grown-up can manage tasks.');
     var own = await checkCatalogOwnership('tasks', id, 'task');
     if (!own.ok) return own;
-    var rpc = await callRpc('dada_delete_task', { p_id: id });
-    if (rpc.missing) return deleteTaskDirect(id);
+    var rpc = await callRpc('dada_delete_task', famArgs({ p_id: id }));
+    if (rpc.missing) return isMultiCtx() ? rpcMissingFail() : deleteTaskDirect(id);
     if (rpc.error) return fail(errMsg(rpc.error, 'Could not delete that task.'));
     return { ok: true };
   }
 
   async function addSpendItem(name, icon, price, unit, maxQty) {
     if (!isParentCtx()) return fail('Only a grown-up can manage treats.');
-    var rpc = await callRpc('dada_add_spend_item', {
+    var rpc = await callRpc('dada_add_spend_item', famArgs({
       p_name: String(name || '').trim().slice(0, 80),
       p_icon: String(icon || '🎁').trim().slice(0, 16) || '🎁',
       p_price: Math.floor(Number(price) || 0),
       p_unit_label: String(unit || 'each').trim().slice(0, 30) || 'each',
       p_max_qty: (maxQty === '' || maxQty == null) ? null : Math.floor(Number(maxQty) || 0)
-    });
-    if (rpc.missing) return addSpendItemDirect(name, icon, price, unit, maxQty);
+    }));
+    if (rpc.missing) return isMultiCtx() ? rpcMissingFail() : addSpendItemDirect(name, icon, price, unit, maxQty);
     if (rpc.error) return fail(errMsg(rpc.error, 'Could not add that treat.'));
     return { ok: true, item: { id: rpc.data && rpc.data.id } };
   }
@@ -1738,7 +2211,7 @@
     if (!own.ok) return own;
     var clearMax = patch.maxQty !== undefined &&
       (patch.maxQty === '' || patch.maxQty === null);
-    var rpc = await callRpc('dada_update_spend_item', {
+    var rpc = await callRpc('dada_update_spend_item', famArgs({
       p_id: id,
       p_name: patch.name != null ? String(patch.name).trim().slice(0, 80) : null,
       p_icon: patch.icon != null ? String(patch.icon).trim().slice(0, 16) : null,
@@ -1747,8 +2220,8 @@
       p_max_qty: (!clearMax && patch.maxQty !== undefined)
         ? Math.floor(Number(patch.maxQty) || 0) : null,
       p_clear_max_qty: clearMax
-    });
-    if (rpc.missing) return updateSpendItemDirect(id, patch);
+    }));
+    if (rpc.missing) return isMultiCtx() ? rpcMissingFail() : updateSpendItemDirect(id, patch);
     if (rpc.error) return fail(errMsg(rpc.error, 'Could not save that treat.'));
     return { ok: true };
   }
@@ -1757,8 +2230,8 @@
     if (!isParentCtx()) return fail('Only a grown-up can manage treats.');
     var own = await checkCatalogOwnership('spend_items', id, 'treat');
     if (!own.ok) return own;
-    var rpc = await callRpc('dada_delete_spend_item', { p_id: id });
-    if (rpc.missing) return deleteSpendItemDirect(id);
+    var rpc = await callRpc('dada_delete_spend_item', famArgs({ p_id: id }));
+    if (rpc.missing) return isMultiCtx() ? rpcMissingFail() : deleteSpendItemDirect(id);
     if (rpc.error) return fail(errMsg(rpc.error, 'Could not delete that treat.'));
     return { ok: true };
   }
@@ -1768,8 +2241,8 @@
       return fail('Only the family admin can change the vault max — ask them if it needs changing.');
     }
     var rpc = await callRpc('dada_set_vault_cap',
-      { p_new_cap: Math.floor(Number(newCap) || 0) });
-    if (rpc.missing) return setVaultCapDirect(newCap);
+      famArgs({ p_new_cap: Math.floor(Number(newCap) || 0) }));
+    if (rpc.missing) return isMultiCtx() ? rpcMissingFail() : setVaultCapDirect(newCap);
     if (rpc.error) return fail(errMsg(rpc.error, 'Could not change the vault max.'));
     return { ok: true, vault: rpc.data && rpc.data.vault, cap: rpc.data && rpc.data.cap };
   }
@@ -1782,10 +2255,163 @@
     }
     var check = await reauth(password);
     if (!check.ok) return check;
-    var rpc = await callRpc('dada_reset_economy', {});
-    if (rpc.missing) return resetEconomyDirect();
+    var rpc = await callRpc('dada_reset_economy', famArgs({}));
+    if (rpc.missing) return isMultiCtx() ? rpcMissingFail() : resetEconomyDirect();
     if (rpc.error) return fail(errMsg(rpc.error, 'Could not reset the Bucks.'));
     return { ok: true };
+  }
+
+  /* ------------------------------------------------- multi-family APIs */
+  // All of these fail plainly pre-migration (no fake success) and
+  // reload the context on success so ctx.memberships / active family /
+  // children / pockets are immediately truthful.
+
+  /** Switch the active family (grown-up) or pocket (child). */
+  async function setActiveFamily(familyId) {
+    if (!ctx) await loadContext();
+    if (!isMultiCtx()) return fail(MULTI_FAMILY_PENDING);
+    var target = null;
+    (ctx.memberships || []).forEach(function (m) {
+      if (m.family_id === familyId && m.link_status === 'active') target = m;
+    });
+    if (!target) return fail('That family is not one of yours (or is still waiting for a yes).');
+    var view = target.role === 'child' ? 'child' : 'parent';
+    storageSet(view === 'child' ? activePocketKey(ctx.user.id)
+                                : activeFamilyKey(ctx.user.id), familyId);
+    ctx = await loadContext({ view: view });
+    return { ok: true, context: ctx };
+  }
+
+  /**
+   * Start another family (creator is its admin). Allowed for an
+   * active grown-up, and for a profile with ZERO memberships
+   * (finish-setup after removal/decline — their first family via
+   * this RPC). Child-only memberships are still refused.
+   */
+  async function createAdditionalFamily(name) {
+    name = String(name || '').trim().slice(0, 60);
+    if (!name) return fail('Give the new family a name first.');
+    if (!ctx) await loadContext();
+    if (!isMultiCtx()) return fail(MULTI_FAMILY_PENDING);
+    var memberships = ctx.memberships || [];
+    var canCreate = memberships.length === 0 || memberships.some(function (m) {
+      return m.role !== 'child' && m.link_status === 'active';
+    });
+    if (!canCreate) {
+      return fail('Only a grown-up can start a new family.');
+    }
+    var rpc = await callRpc('dada_create_additional_family', { p_name: name });
+    if (rpc.missing) return fail(MULTI_FAMILY_PENDING);
+    if (rpc.error) return fail(errMsg(rpc.error, 'Could not create that family.'));
+    var newId = rpc.data && rpc.data.family_id;
+    if (newId) storageSet(activeFamilyKey(ctx.user.id), newId);
+    ctx = await loadContext({ view: 'parent' });
+    return { ok: true, familyId: newId, context: ctx,
+             code: rpc.data && rpc.data.linking_code,
+             name: (rpc.data && rpc.data.name) || name };
+  }
+
+  /**
+   * Join another family with its linking code, as 'coparent' (from the
+   * parent UI) or 'child' (from the kid Me page). Starts pending —
+   * that family's grown-ups (admin for co-parents) must say yes.
+   */
+  async function joinAdditionalFamily(code, role) {
+    code = normalizeCode(code);
+    if (role !== 'coparent' && role !== 'child') {
+      return fail('Join as a co-parent or as a child.');
+    }
+    if (!validCode(code)) {
+      return fail('That linking code doesn’t look right — check it and try again.');
+    }
+    if (!ctx) await loadContext();
+    if (!isMultiCtx()) return fail(MULTI_FAMILY_PENDING);
+    var rpc = await callRpc('dada_join_additional_family',
+      { p_code: code, p_role: role });
+    if (rpc.missing) return fail(MULTI_FAMILY_PENDING);
+    if (rpc.error) return fail(errMsg(rpc.error, 'Could not join that family.'));
+    if (rpc.data && rpc.data.ok === false) return fail(rpc.data.reason);
+    ctx = await loadContext();
+    return { ok: true, context: ctx,
+             familyId: rpc.data && rpc.data.family_id,
+             role: (rpc.data && rpc.data.role) || role,
+             linkStatus: (rpc.data && rpc.data.link_status) || 'pending' };
+  }
+
+  /** Rename a family (its admin only). Defaults to the active family. */
+  async function renameFamily(name, familyId) {
+    name = String(name || '').trim().slice(0, 60);
+    if (!name) return fail('Give the family a name first.');
+    if (!ctx) await loadContext();
+    if (!isMultiCtx()) return fail(MULTI_FAMILY_PENDING);
+    var fid = familyId || ctx.activeFamilyId;
+    var mine = null;
+    (ctx.memberships || []).forEach(function (m) {
+      if (m.family_id === fid) mine = m;
+    });
+    if (!mine || mine.role !== 'parent' || mine.link_status !== 'active') {
+      return fail('Only the family admin can rename the family — ask them.');
+    }
+    var rpc = await callRpc('dada_rename_family',
+      { p_family_id: fid, p_name: name });
+    if (rpc.missing) return fail(MULTI_FAMILY_PENDING);
+    if (rpc.error) return fail(errMsg(rpc.error, 'Could not rename the family.'));
+    ctx = await loadContext();
+    return { ok: true, name: name, context: ctx };
+  }
+
+  /**
+   * A child's own label for a pocket ("Dad's house"). Display-only;
+   * empty clears it back to the family name.
+   */
+  async function setPocketLabel(familyId, label) {
+    if (!ctx) await loadContext();
+    if (!isMultiCtx()) return fail(MULTI_FAMILY_PENDING);
+    var mine = null;
+    (ctx.memberships || []).forEach(function (m) {
+      if (m.family_id === familyId && m.role === 'child') mine = m;
+    });
+    if (!mine) return fail('That pocket is not one of yours.');
+    var clean = String(label || '').trim().slice(0, 40);
+    var rpc = await callRpc('dada_set_pocket_label',
+      { p_family_id: familyId, p_label: clean || null });
+    if (rpc.missing) return fail(MULTI_FAMILY_PENDING);
+    if (rpc.error) return fail(errMsg(rpc.error, 'Could not save that name.'));
+    ctx = await loadContext();
+    return { ok: true, label: clean || null, context: ctx };
+  }
+
+  /** My memberships (via loadContext, which re-probes each time). */
+  async function listMyMemberships() {
+    if (!ctx) await loadContext();
+    return ctx ? (ctx.memberships || []).slice() : [];
+  }
+
+  /**
+   * Enrich ctx.pockets with live numbers for the kid page: balance,
+   * savings and today's strikes per ACTIVE pocket (interest caught up
+   * first). Pending pockets stay numberless. Single-pocket/pre-
+   * migration this is a no-op beyond returning the pockets.
+   */
+  async function loadPockets() {
+    if (!ctx) await loadContext();
+    if (!ctx) return [];
+    if (!isMultiCtx()) return ctx.pockets || [];
+    var ownId = ctx.profile.id;
+    var day = todayKey();
+    for (var i = 0; i < (ctx.pockets || []).length; i++) {
+      var pocket = ctx.pockets[i];
+      if (pocket.linkStatus !== 'active') continue;
+      await applyInterest(ownId, pocket.familyId);
+      var cs = await fetchChildState(ownId, pocket.familyId);
+      var daily = await fetchDaily(ownId, day, pocket.familyId);
+      pocket.balance = cs.balance;
+      pocket.savings = cs.savings;
+      pocket.strikes = daily.strikes;
+      pocket.earnedToday = daily.earned_today;
+      pocket.forfeited = !!daily.forfeited;
+    }
+    return ctx.pockets;
   }
 
   /* ------------------------------------------------------------ public API */
@@ -1796,6 +2422,7 @@
     SAVING_GOAL: SAVING_GOAL,
     AVATARS: AVATARS,
     INTEREST_LABEL: INTEREST_LABEL,
+    MULTI_FAMILY_PENDING: MULTI_FAMILY_PENDING,
     savingsRate: savingsRate,
     todayKey: todayKey,
     sb: sb,
@@ -1822,6 +2449,16 @@
     changeEmail: changeEmail,
     onAuthChange: onAuthChange,
     rotateLinkingCode: rotateLinkingCode,
+    isMultiFamily: function () { return isMultiCtx(); },
+    isParent: isParentCtx,
+    setActiveFamily: setActiveFamily,
+    createAdditionalFamily: createAdditionalFamily,
+    joinAdditionalFamily: joinAdditionalFamily,
+    renameFamily: renameFamily,
+    setPocketLabel: setPocketLabel,
+    listMyMemberships: listMyMemberships,
+    loadPockets: loadPockets,
+    removeMember: removeMember,
     deleteMyAccount: deleteMyAccount,
     deleteChildAccount: deleteChildAccount,
     removeCoparent: removeCoparent,
@@ -1829,8 +2466,8 @@
 
     // economy
     loadSnapshot: loadSnapshot,
-    moveToSavings: function (childId, amount) { return moveSavings(childId, amount, 'in'); },
-    moveFromSavings: function (childId, amount) { return moveSavings(childId, amount, 'out'); },
+    moveToSavings: function (childId, amount, familyId) { return moveSavings(childId, amount, 'in', familyId); },
+    moveFromSavings: function (childId, amount, familyId) { return moveSavings(childId, amount, 'out', familyId); },
     updateMyProfile: updateMyProfile,
     setVaultCap: setVaultCap,
     earn: earn,
