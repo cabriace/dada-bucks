@@ -218,8 +218,8 @@
   // Header "Grown-up view" link — only if this person is also an
   // active grown-up in some family.
   function syncGrownupLink() {
-    var signOut = document.getElementById('sign-out');
-    if (!signOut || !signOut.parentNode) return;
+    var anchor = document.getElementById('refresh-btn');
+    if (!anchor || !anchor.parentNode) return;
     var link = document.getElementById('grownup-view-link');
     if (CTX && CTX.multiFamily && hasGrownMembership()) {
       if (!link) {
@@ -228,7 +228,7 @@
         link.className = 'btn btn-small';
         link.href = 'parent.html';
         link.textContent = '🧑 Grown-up view';
-        signOut.parentNode.insertBefore(link, signOut);
+        anchor.parentNode.insertBefore(link, anchor);
       }
     } else if (link) {
       link.parentNode.removeChild(link);
@@ -798,7 +798,8 @@
                 multiPocket() ? activePockets().length + ' pockets · join another family'
                               : 'Join another family')
             : '') +
-        '</div>';
+        '</div>' +
+        '<p style="text-align:center; margin:28px 0 8px;"><button class="btn" id="sign-out-bottom">Sign out</button></p>';
     }
 
     viewEl.querySelectorAll('[data-me-page]').forEach(function (btn) {
@@ -813,6 +814,11 @@
       mePage = null;
       render();
       window.scrollTo(0, 0);
+    });
+    var signOutBtn = document.getElementById('sign-out-bottom');
+    if (signOutBtn) signOutBtn.addEventListener('click', async function () {
+      await Store.signOut();
+      window.location.replace('index.html');
     });
 
     wireTxToggle(s.transactions);
@@ -874,11 +880,6 @@
 
     document.getElementById('whoami').textContent =
       (CTX.profile.avatar || '😀') + ' ' + (CTX.profile.display_name || 'Kid');
-    document.getElementById('sign-out').addEventListener('click', async function () {
-      await Store.signOut();
-      window.location.replace('index.html');
-    });
-
     viewEl.addEventListener('input', function (e) {
       if (e.target && e.target.id) e.target.setAttribute('data-dirty', '1');
     });
