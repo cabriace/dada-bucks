@@ -44,6 +44,9 @@
   var CTX = null;   // Store context (the signed-in child)
   var S = null;     // snapshot for this child (Store.loadSnapshot)
   var refreshing = false;
+  var refreshQueued = false; // realtime event landed mid-refresh
+  var unsubscribeFn = null;
+  var subscribedKey = null; // pocket set the realtime channel watches
 
   var tabsEl = document.getElementById('tabs');
   var viewEl = document.getElementById('view');
@@ -110,6 +113,30 @@
         ? 'Show recent 5 only ⌃'
         : 'Show all ' + transactions.length + ' transactions ⌄';
     });
+  }
+
+  // Instant updates must not eat unsaved typing (profile name, join
+  // code, pocket rename): dirty inputs + scroll survive a re-render.
+  function snapshotDirtyInputs() {
+    var saved = {};
+    viewEl.querySelectorAll('input[id], textarea[id], select[id]').forEach(function (el) {
+      if (el.getAttribute('data-dirty')) saved[el.id] = el.value;
+    });
+    return saved;
+  }
+  function restoreDirtyInputs(saved) {
+    Object.keys(saved).forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) { el.value = saved[id]; el.setAttribute('data-dirty', '1'); }
+    });
+  }
+  function pocketKey() {
+    return pockets().map(function (pk) { return pk.familyId + ':' + pk.linkStatus; }).join(',');
+  }
+  function restartSubscription() {
+    if (unsubscribeFn) unsubscribeFn();
+    subscribedKey = pocketKey();
+    unsubscribeFn = Store.subscribe(function () { refresh(); });
   }
 
   function cartTotal(s) {
@@ -293,11 +320,42 @@
       editingPocketId = null;
       render();
     });
+    viewEl.querySelectorAll('[data-leave-pocket]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        var fid = btn.getAttribute('data-leave-pocket');
+        if (btn.getAttribute('data-leave-pending')) {
+          if (!confirm('Cancel this request? The new pocket will not open. ' +
+              'You can ask again later with the family code.')) return;
+        } else {
+          var pk = null;
+          pockets().forEach(function (x) { if (x.familyId === fid) pk = x; });
+          var bal = pk && pk.balance != null ? pk.balance
+            : (pk && pk.selected && S ? S.childBalance : 0);
+          var sav = pk && pk.savings != null ? pk.savings
+            : (pk && pk.selected && S ? S.savings : 0);
+          var only = activePockets().length <= 1;
+          var msg = 'Leave your ' + (btn.getAttribute('data-leave-label') || '') + ' pocket?\n\n' +
+            'Your ' + bal + ' DB and ' + sav + ' DB in savings there go back to ' +
+            'that family’s vault, and this pocket closes. This cannot be undone.' +
+            (only ? '\n\nThis is your only pocket — a grown-up would need to add you again before you can earn or spend.' : '');
+          if (!confirm(msg)) return;
+        }
+        var r = await Store.leaveFamily(fid);
+        if (!r.ok) { toast(r.reason); return; }
+        CTX = r.context;
+        cart = {};
+        editingPocketId = null;
+        if (!hasActiveChild()) { window.location.replace('index.html'); return; }
+        toast(r.wasPending ? 'Request cancelled.' : 'Pocket closed. 👋');
+        refresh();
+      });
+    });
   }
 
   /* --------------------------------------------------------------- refresh */
   async function refresh() {
-    if (refreshing || !CTX) return;
+    if (!CTX) return;
+    if (refreshing) { refreshQueued = true; return; }
     refreshing = true;
     try {
       // Reload the context: pockets/memberships can change under us
@@ -309,11 +367,17 @@
       lastFamilyId = CTX.activeFamilyId;
       if (showPockets()) await Store.loadPockets();
       S = await Store.loadSnapshot(CTX.profile.id, CTX.activeFamilyId);
+      if (subscribedKey !== pocketKey()) restartSubscription();
+      var dirty = snapshotDirtyInputs();
+      var scrollY = window.scrollY || 0;
       render();
+      restoreDirtyInputs(dirty);
+      if (scrollY) window.scrollTo(0, scrollY);
     } catch (e) {
       toast(e.message || 'Could not load — check your connection.');
     } finally {
       refreshing = false;
+      if (refreshQueued) { refreshQueued = false; refresh(); }
     }
   }
 
@@ -671,7 +735,9 @@
           return '<div class="chip" style="flex-wrap:wrap;">' +
             '<span style="font-size:26px;">⏳</span>' +
             '<div style="flex:1; min-width:140px;"><strong>New pocket</strong>' +
-            '<div class="task-meta">Waiting for a grown-up to say yes ⏳</div></div></div>';
+            '<div class="task-meta">Waiting for a grown-up to say yes ⏳</div></div>' +
+            '<button class="btn btn-small btn-danger" data-leave-pocket="' + pk.familyId +
+              '" data-leave-pending="1">Cancel request</button></div>';
         }
         return '<div class="chip" style="flex-wrap:wrap;">' +
           '<span style="font-size:26px;">🏠</span>' +
@@ -680,6 +746,8 @@
           '<div class="task-meta">' + esc(pk.name || 'My family') + '</div></div>' +
           '<button class="btn btn-small" data-edit-pocket="' + pk.familyId +
             '" aria-label="Rename the ' + esc(pk.label) + ' pocket">✏️ Rename</button>' +
+          '<button class="btn btn-small btn-danger" data-leave-pocket="' + pk.familyId +
+            '" data-leave-label="' + esc(pk.label) + '">Leave</button>' +
         '</div>';
       }).join('');
       familiesCard =
@@ -813,9 +881,17 @@
       window.location.replace('index.html');
     });
 
-    await refresh();
-    Store.subscribe(function () { refresh(); });
+    viewEl.addEventListener('input', function (e) {
+      if (e.target && e.target.id) e.target.setAttribute('data-dirty', '1');
+    });
+    var refreshBtn = document.getElementById('refresh-btn');
+    if (refreshBtn) refreshBtn.addEventListener('click', function () { refresh(); });
+
+    await refresh(); // also starts the realtime channel
     window.addEventListener('focus', function () { refresh(); });
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) refresh();
+    });
   }
 
   boot().catch(function (e) {
