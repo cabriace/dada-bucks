@@ -302,7 +302,16 @@ cannot reach grown-up functions.
   *Complete*. The balance is locked for spending while a request is
   pending (only one at a time, and never more than the child's balance,
   with per-treat qty caps). A grown-up approves (Bucks move child → vault)
-  or denies (nothing moves).
+  or denies (nothing moves). The moment a grown-up decides, a big
+  kid-friendly **pop-up** lands on the child's screen — 🎉 "Request
+  approved!" with the treats and cost (emoji burst, **Yay!** button),
+  or a gentle 💛 "Not this time — your Bucks are still yours"
+  (**Okay** button); tap-outside/Escape also dismiss, and it stays
+  until tapped. Multi-pocket kids see which pocket it was for.
+  Decisions queue one at a time and never repeat: notified request
+  ids persist per child (localStorage/sessionStorage), a fresh device
+  baselines silently instead of replaying history, and a decision
+  made while the app was closed shows once on next open.
 - Every earn, spend, forfeit and undo writes a **timestamped transaction**.
 - Pages update **live** (Supabase realtime): requests, approvals,
   balances, **strikes and task counts**, vault, task/treat edits,
