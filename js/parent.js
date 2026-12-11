@@ -494,7 +494,9 @@
           (S ? ' (' + S.vaultCap + ' DB)' : '') +
           ', every child’s stash and savings go to 0, and requests, progress and history are cleared. ' +
           'Tasks, treats and accounts stay. This cannot be undone.</p>' +
-        (S
+        (!isAdmin
+          ? '<p class="muted" style="margin:8px 0 0;">🔒 Only the family admin can reset Bucks &amp; history — ask them if a fresh start is needed.</p>'
+          : S
           ? '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:10px;">' +
               '<input class="input" id="pf-reset-pass" type="password" placeholder="Your password" autocomplete="current-password" style="flex:1; min-width:160px;">' +
               '<input class="input" id="pf-reset-confirm" placeholder="Type RESET" autocomplete="off" style="flex:1; min-width:130px;">' +
@@ -563,6 +565,19 @@
         removePanel +
       '</div>';
 
+    // Who made a task/treat (co-parent permissions): own items say so,
+    // admin/seeded/unstamped items are the admin's, other co-parents'
+    // items carry their name. Locked rows are read-only for co-parents.
+    function madeByLabel(item) {
+      if (item.mine) return 'Made by you';
+      var creator = null;
+      MEMBERS.forEach(function (m) { if (m.id === item.createdBy) creator = m; });
+      if (creator && creator.role === 'coparent') {
+        return 'Made by ' + (creator.display_name || 'a co-parent');
+      }
+      return 'Made by Admin';
+    }
+
     // Child-dependent cards (only once a child is linked).
     var vaultCard = '', strikesCard = '', tasksCard = '', treatsCard = '', historyCard = '';
     if (S) {
@@ -572,11 +587,13 @@
           '<p class="muted">Your family has <strong style="color:#1A1A2E;">' + S.vaultCap + ' Dada Bucks</strong> in total — ' +
             S.vault + ' sitting in the vault, the rest out with your kids (spend Bucks + savings). ' +
             'Raise the max and the new Bucks appear in the vault. Lower it (down to what’s already out there) and the extra comes out of the vault.</p>' +
-          '<div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end;">' +
-            '<label class="field"><span class="label">Max Dada Bucks</span>' +
-            '<input class="input num" type="number" min="1" id="vc-cap" value="' + S.vaultCap + '" style="width:130px;"></label>' +
-            '<button class="btn btn-primary" id="vc-save">Save max</button>' +
-          '</div>' +
+          (isAdmin
+            ? '<div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end;">' +
+                '<label class="field"><span class="label">Max Dada Bucks</span>' +
+                '<input class="input num" type="number" min="1" id="vc-cap" value="' + S.vaultCap + '" style="width:130px;"></label>' +
+                '<button class="btn btn-primary" id="vc-save">Save max</button>' +
+              '</div>'
+            : '<p class="muted" style="margin:8px 0 0;">🔒 Only the family admin can change the vault max — ask them if it needs changing. Resetting strikes below is still yours to do.</p>') +
         '</div>';
 
       strikesCard =
@@ -590,21 +607,26 @@
         '</div>';
 
       var taskRows = S.tasks.map(function (t) {
+        var dis = t.canEdit ? '' : ' disabled';
         return '<div class="chip" style="flex-wrap:wrap;">' +
           '<span style="font-size:26px;">' + esc(t.icon) + '</span>' +
-          '<input class="input" style="flex:1; min-width:150px;" value="' + esc(t.name) + '" data-tf="name" data-id="' + t.id + '" aria-label="Task name">' +
-          '<label class="field"><span class="label">Icon</span><input class="input num" style="width:64px;" value="' + esc(t.icon) + '" data-tf="icon" data-id="' + t.id + '"></label>' +
-          '<label class="field"><span class="label">Payout DB</span><input class="input num" type="number" min="1" value="' + t.payout + '" data-tf="payout" data-id="' + t.id + '"></label>' +
-          '<label class="field"><span class="label">Max / day</span><input class="input num" type="number" min="1" value="' + t.max + '" data-tf="max" data-id="' + t.id + '"></label>' +
-          '<button class="btn btn-small btn-primary" data-tsave="' + t.id + '">Save</button>' +
-          '<button class="btn btn-small btn-danger" data-tdel="' + t.id + '">Delete</button>' +
+          '<input class="input" style="flex:1; min-width:150px;" value="' + esc(t.name) + '" data-tf="name" data-id="' + t.id + '" aria-label="Task name"' + dis + '>' +
+          '<label class="field"><span class="label">Icon</span><input class="input num" style="width:64px;" value="' + esc(t.icon) + '" data-tf="icon" data-id="' + t.id + '"' + dis + '></label>' +
+          '<label class="field"><span class="label">Payout DB</span><input class="input num" type="number" min="1" value="' + t.payout + '" data-tf="payout" data-id="' + t.id + '"' + dis + '></label>' +
+          '<label class="field"><span class="label">Max / day</span><input class="input num" type="number" min="1" value="' + t.max + '" data-tf="max" data-id="' + t.id + '"' + dis + '></label>' +
+          (t.canEdit
+            ? '<button class="btn btn-small btn-primary" data-tsave="' + t.id + '">Save</button>' +
+              '<button class="btn btn-small btn-danger" data-tdel="' + t.id + '">Delete</button>'
+            : '<span class="badge">🔒 ' + esc(madeByLabel(t)) + '</span>') +
+          (t.canEdit && !isAdmin ? '<span class="badge">' + esc(madeByLabel(t)) + '</span>' : '') +
         '</div>';
       }).join('');
 
       tasksCard =
         '<div class="card card-cream">' +
           '<div class="card-title">Tasks &amp; payouts</div>' +
-          '<p class="muted">Change what a job pays and how often it can be done each day.</p>' +
+          '<p class="muted">Change what a job pays and how often it can be done each day.' +
+          (isAdmin ? '' : ' Tasks the admin set up are locked — ask them to change those, and add your own below.') + '</p>' +
           '<div class="stack" style="gap:10px;">' + taskRows + '</div>' +
           '<div class="chip" style="flex-wrap:wrap; margin-top:12px; background:#FFF6D6;">' +
             '<input class="input" style="flex:1; min-width:150px;" id="nt-name" placeholder="New task name">' +
@@ -616,22 +638,27 @@
         '</div>';
 
       var itemRows = S.spendItems.map(function (it) {
+        var dis = it.canEdit ? '' : ' disabled';
         return '<div class="chip" style="flex-wrap:wrap;">' +
           '<span style="font-size:26px;">' + esc(it.icon) + '</span>' +
-          '<input class="input" style="flex:1; min-width:150px;" value="' + esc(it.name) + '" data-sf="name" data-id="' + it.id + '" aria-label="Treat name">' +
-          '<label class="field"><span class="label">Icon</span><input class="input num" style="width:64px;" value="' + esc(it.icon) + '" data-sf="icon" data-id="' + it.id + '"></label>' +
-          '<label class="field"><span class="label">Price DB</span><input class="input num" type="number" min="1" value="' + it.price + '" data-sf="price" data-id="' + it.id + '"></label>' +
-          '<label class="field"><span class="label">Unit</span><input class="input" style="width:110px;" value="' + esc(it.unit) + '" data-sf="unit" data-id="' + it.id + '"></label>' +
-          '<label class="field"><span class="label">Max qty</span><input class="input num" type="number" min="1" placeholder="—" value="' + (it.maxQty == null ? '' : it.maxQty) + '" data-sf="maxQty" data-id="' + it.id + '"></label>' +
-          '<button class="btn btn-small btn-primary" data-ssave="' + it.id + '">Save</button>' +
-          '<button class="btn btn-small btn-danger" data-sdel="' + it.id + '">Delete</button>' +
+          '<input class="input" style="flex:1; min-width:150px;" value="' + esc(it.name) + '" data-sf="name" data-id="' + it.id + '" aria-label="Treat name"' + dis + '>' +
+          '<label class="field"><span class="label">Icon</span><input class="input num" style="width:64px;" value="' + esc(it.icon) + '" data-sf="icon" data-id="' + it.id + '"' + dis + '></label>' +
+          '<label class="field"><span class="label">Price DB</span><input class="input num" type="number" min="1" value="' + it.price + '" data-sf="price" data-id="' + it.id + '"' + dis + '></label>' +
+          '<label class="field"><span class="label">Unit</span><input class="input" style="width:110px;" value="' + esc(it.unit) + '" data-sf="unit" data-id="' + it.id + '"' + dis + '></label>' +
+          '<label class="field"><span class="label">Max qty</span><input class="input num" type="number" min="1" placeholder="—" value="' + (it.maxQty == null ? '' : it.maxQty) + '" data-sf="maxQty" data-id="' + it.id + '"' + dis + '></label>' +
+          (it.canEdit
+            ? '<button class="btn btn-small btn-primary" data-ssave="' + it.id + '">Save</button>' +
+              '<button class="btn btn-small btn-danger" data-sdel="' + it.id + '">Delete</button>'
+            : '<span class="badge">🔒 ' + esc(madeByLabel(it)) + '</span>') +
+          (it.canEdit && !isAdmin ? '<span class="badge">' + esc(madeByLabel(it)) + '</span>' : '') +
         '</div>';
       }).join('');
 
       treatsCard =
         '<div class="card card-cyan">' +
           '<div class="card-title">Shop treats</div>' +
-          '<p class="muted">Change treat prices, or add new ones.</p>' +
+          '<p class="muted">Change treat prices, or add new ones.' +
+          (isAdmin ? '' : ' Treats the admin set up are locked — ask them to change those, and add your own below.') + '</p>' +
           '<div class="stack" style="gap:10px;">' + itemRows + '</div>' +
           '<div class="chip" style="flex-wrap:wrap; margin-top:12px; background:#A6EFFF;">' +
             '<input class="input" style="flex:1; min-width:150px;" id="ns-name" placeholder="New treat name">' +
