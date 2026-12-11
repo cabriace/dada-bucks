@@ -13,8 +13,15 @@
  * Store.signUpChild, Store.signIn, …); this file only renders forms and
  * routes.
  *
- * Parent sign-up creates a family (that parent is the family ADMIN) and
- * shows its linking code BIG. Co-parents and children join with that
+ * Multi-family v1: post-migration routing reads ctx.memberships — any
+ * active grown-up membership → parent.html, else any active child
+ * membership → kid.html, else any pending membership → waiting screen
+ * (family count only, no leaked names), else finish setup. People with
+ * both kinds land on parent.html and switch views from the page
+ * headers. Pre-migration routing is the legacy profile check, unchanged.
+ *
+ * Parent sign-up creates a family (that parent is the family ADMIN,
+ * optional family name) and shows its linking code BIG. Co-parents and children join with that
  * code and start 'pending' — children need a grown-up's yes, co-parents
  * need the admin's yes. If Supabase email confirmation is ON, sign-up
  * pauses for the emailed 6-digit code and then finishes onboarding from
@@ -76,6 +83,32 @@
     window.location.replace('parent.html');
   }
 
+  // Memberships routing (post-migration). Falls back to the legacy
+  // profile routing pre-migration, byte-for-byte.
+  function routeContext(context) {
+    if (!context || !context.multiFamily) {
+      routeProfile(context && context.profile);
+      return;
+    }
+    var memberships = context.memberships || [];
+    var hasGrown = memberships.some(function (m) {
+      return m.role !== 'child' && m.link_status === 'active';
+    });
+    var hasChild = memberships.some(function (m) {
+      return m.role === 'child' && m.link_status === 'active';
+    });
+    var pending = memberships.filter(function (m) {
+      return m.link_status === 'pending';
+    });
+    if (hasGrown) { window.location.replace('parent.html'); return; }
+    if (hasChild) { window.location.replace('kid.html'); return; }
+    if (pending.length) {
+      showWaiting(context.profile, { pendingCount: pending.length });
+      return;
+    }
+    showFinishSetup();
+  }
+
   /* ------------------------------------------- sign-up intent (no password) */
   var INTENT_KEY = 'dada-signup-intent';
   function saveIntent(intent) {
@@ -98,18 +131,26 @@
     if (!result.ok) {
       clearIntent();
       var context = await Store.loadContext().catch(function () { return null; });
-      if (context && context.profile) { routeProfile(context.profile); return; }
+      if (context && (context.profile || (context.memberships || []).length)) {
+        routeContext(context); return;
+      }
       showFinishSetup(result.reason);
       return;
     }
     clearIntent();
-    if (result.alreadySetUp) { routeProfile(result.profile); return; }
+    if (result.alreadySetUp) {
+      if (result.context) { routeContext(result.context); return; }
+      routeProfile(result.profile);
+      return;
+    }
     if (intent && intent.kind === 'parent' && result.code) {
       showLinkingCode(result.code);
       return;
     }
     var ctx2 = await Store.loadContext().catch(function () { return null; });
-    if (ctx2 && ctx2.profile) { routeProfile(ctx2.profile); return; }
+    if (ctx2 && (ctx2.profile || (ctx2.memberships || []).length)) {
+      routeContext(ctx2); return;
+    }
     showWaiting({
       role: (intent && intent.kind) || 'child',
       display_name: intent && intent.name,
@@ -160,7 +201,7 @@
         return;
       }
     }
-    routeProfile(context && context.profile);
+    routeContext(context);
   }
 
   // Recovery links can also arrive as an auth event after boot.
@@ -275,7 +316,7 @@
           return;
         }
         var context = await Store.loadContext();
-        routeProfile(context && context.profile);
+        routeContext(context);
       } catch (e) {
         showSignIn(e.message || 'Something went wrong — try again.');
       }
@@ -398,6 +439,8 @@
             '</div>' +
             '<div class="field" id="gp-code-field" style="margin-bottom:12px; display:none;"><span class="label">Family linking code</span>' +
               '<input class="input" id="gp-code" placeholder="e.g. K7PX2QAB" autocomplete="off" maxlength="8" style="text-transform:uppercase;"></div>' +
+            '<div class="field" id="gp-family-field" style="margin-bottom:12px;"><span class="label">Family name (optional)</span>' +
+              '<input class="input" id="gp-family-name" autocomplete="off" maxlength="60" placeholder="e.g. Dad’s house"></div>' +
             '<div class="field" style="margin-bottom:12px;"><span class="label">Your name</span>' +
               '<input class="input" id="pa-name" autocomplete="name" maxlength="60" placeholder="e.g. Cesar"></div>'
           : '') +
@@ -426,16 +469,19 @@
       var cBtn = document.getElementById('gp-coparent');
       var note = document.getElementById('gp-note');
       var codeField = document.getElementById('gp-code-field');
+      var familyField = document.getElementById('gp-family-field');
       pBtn.addEventListener('click', function () {
         joinAsCoparent = false;
         pBtn.classList.add('active'); cBtn.classList.remove('active');
         codeField.style.display = 'none';
+        if (familyField) familyField.style.display = '';
         note.textContent = 'A Parent starts a brand-new family and gets its linking code.';
       });
       cBtn.addEventListener('click', function () {
         joinAsCoparent = true;
         cBtn.classList.add('active'); pBtn.classList.remove('active');
         codeField.style.display = '';
+        if (familyField) familyField.style.display = 'none';
         note.textContent = 'A Co-Parent joins the family a Parent already started — you’ll need its linking code, and the family admin has to say yes before you can see anything.';
       });
     }
@@ -450,13 +496,14 @@
       try {
         var result = joinAsCoparent
           ? await Store.signUpCoparent({ email: email, password: password, phone: val('pa-phone'), code: val('gp-code'), name: val('pa-name') })
-          : await Store.signUpParent({ email: email, password: password, phone: val('pa-phone'), name: val('pa-name') });
+          : await Store.signUpParent({ email: email, password: password, phone: val('pa-phone'), name: val('pa-name'), familyName: val('gp-family-name') });
         if (!result.ok) { showParentAuth('signup', result.reason); return; }
         if (result.needsEmailConfirm) {
           var intent = {
             kind: joinAsCoparent ? 'coparent' : 'parent',
             email: email.trim().toLowerCase(),
             name: val('pa-name'), phone: val('pa-phone'),
+            familyName: joinAsCoparent ? null : val('gp-family-name'),
             code: joinAsCoparent ? val('gp-code') : null
           };
           saveIntent(intent);
@@ -573,11 +620,19 @@
     );
   }
 
-  function showWaiting(profile) {
+  function showWaiting(profile, opts) {
+    opts = opts || {};
     var name = (profile && profile.display_name) || 'friend';
     var isCoparent = profile && profile.role === 'coparent';
     var avatar = (profile && profile.avatar) || (isCoparent ? '🧑‍🤝‍🧑' : '👸');
-    var body = isCoparent
+    var body = opts.pendingCount
+      ? 'You’re waiting for a yes from <strong>' + opts.pendingCount +
+        (opts.pendingCount === 1 ? ' family' : ' families') + '</strong>.<br>' +
+        'Ask a grown-up there to open Dada Bucks and look in ' +
+        '<strong>Settings → Link requests</strong>. ' +
+        'Nothing about ' + (opts.pendingCount === 1 ? 'that family' : 'those families') +
+        ' is visible to you until then.'
+      : isCoparent
       ? 'The family admin needs to say yes before you can see the family’s Dada Bucks.<br>' +
         'Ask them to open Dada Bucks and look in <strong>Settings → Link requests</strong>. ' +
         'Nothing about the family is visible to you until then.'
@@ -595,7 +650,7 @@
     );
     document.getElementById('waiting-check').addEventListener('click', async function () {
       var context = await Store.loadContext().catch(function () { return null; });
-      if (context && context.profile) routeProfile(context.profile);
+      if (context) routeContext(context);
     });
     document.getElementById('waiting-signout').addEventListener('click', async function () {
       await Store.signOut();
@@ -652,6 +707,8 @@
           '</div></div>' +
         '<div class="field" id="fs-name-field" style="margin-bottom:12px;"><span class="label">My name</span>' +
           '<input class="input" id="fs-name" autocomplete="name" maxlength="60" placeholder="Your name"></div>' +
+        '<div class="field" id="fs-family-field" style="margin-bottom:12px;"><span class="label">Family name (optional)</span>' +
+          '<input class="input" id="fs-family-name" autocomplete="off" maxlength="60" placeholder="e.g. Dad’s house"></div>' +
         '<div class="field" id="fs-avatar-field" style="margin-bottom:12px; display:none;"><span class="label">Pick my picture</span>' +
           avatarPickerHtml('👸') + '</div>' +
         '<div class="field" id="fs-code-field" style="margin-bottom:12px; display:none;"><span class="label">Family linking code</span>' +
@@ -665,6 +722,7 @@
     var role = 'parent';
     var chosenAvatar = '👸';
     var nameField = document.getElementById('fs-name-field');
+    var familyField = document.getElementById('fs-family-field');
     var avatarField = document.getElementById('fs-avatar-field');
     var codeField = document.getElementById('fs-code-field');
 
@@ -672,6 +730,7 @@
       nameField.style.display = '';
       avatarField.style.display = role === 'child' ? '' : 'none';
       codeField.style.display = role === 'parent' ? 'none' : '';
+      if (familyField) familyField.style.display = role === 'parent' ? '' : 'none';
     }
     syncFields();
 
@@ -704,7 +763,7 @@
       try {
         var result;
         if (role === 'parent') {
-          result = await Store.finishSetupParent(val('fs-name'));
+          result = await Store.finishSetupParent(val('fs-name'), null, val('fs-family-name'));
           if (!result.ok) { showFinishSetup(result.reason); return; }
           showLinkingCode(result.code);
           return;
