@@ -534,7 +534,7 @@
       if (showPockets()) await Store.loadPockets();
       // Decision pop-up check runs alongside the snapshot load; the
       // modal lives on <body>, so the re-render below can't wipe it.
-      var decisionCheck = checkRequestDecisions();
+      var decisionCheck = checkRequestDecisions().catch(function () {});
       S = await Store.loadSnapshot(CTX.profile.id, CTX.activeFamilyId);
       if (subscribedKey !== pocketKey()) restartSubscription();
       var dirty = snapshotDirtyInputs();
@@ -1040,7 +1040,10 @@
 
   /* --------------------------------------------------------------- boot */
   async function boot() {
-    var session = await Store.getSession();
+    // Refresh a lapsed session first (account switching in another
+    // tab can invalidate it); only a truly signed-out kid bounces.
+    var session = Store.ensureSession
+      ? await Store.ensureSession() : await Store.getSession();
     if (!session) { window.location.replace('index.html'); return; }
     CTX = await Store.loadContext({ view: 'child' });
     if (!CTX || !CTX.profile) { window.location.replace('index.html'); return; }
@@ -1064,8 +1067,30 @@
   }
 
   boot().catch(function (e) {
+    var msg = (e && e.message) || 'Something went wrong.';
+    // A lapsed/invalidated session surfaces as a raw database/auth
+    // error here — translate it into plain guidance a kid (or the
+    // grown-up helping) can act on, with sign-out at the bottom.
+    var expired = /permission denied|jwt|expired|invalid.*token|refresh|401|not authenticated/i.test(msg);
     viewEl.innerHTML = '<div class="card card-pink" style="text-align:center; padding:36px 20px;">' +
-      '<div class="card-title">Hmm, that didn’t load</div>' +
-      '<p class="muted">' + esc(e.message || 'Something went wrong.') + '</p></div>';
+      '<div style="font-size:52px;" aria-hidden="true">' + (expired ? '🔑' : '🙈') + '</div>' +
+      '<div class="card-title">' +
+        (expired ? 'Your sign-in expired' : 'Hmm, that didn’t load') + '</div>' +
+      '<p class="muted">' +
+        (expired
+          ? 'Your sign-in expired on this device. Sign out below, then sign back in — your Bucks are safe! 🪙'
+          : esc(msg)) +
+      '</p>' +
+      '<button class="btn btn-primary" id="boot-retry" style="margin-top:8px;">Try again ↻</button>' +
+      '</div>' +
+      '<p style="text-align:center; margin:28px 0 8px;">' +
+        '<button class="btn" id="boot-sign-out">Sign out</button></p>';
+    var retry = document.getElementById('boot-retry');
+    if (retry) retry.addEventListener('click', function () { window.location.reload(); });
+    var out = document.getElementById('boot-sign-out');
+    if (out) out.addEventListener('click', async function () {
+      try { await Store.signOut(); } catch (err) {}
+      window.location.replace('index.html');
+    });
   });
 })();
