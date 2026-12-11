@@ -131,7 +131,16 @@
   }
 
   function fail(reason) { return { ok: false, reason: reason }; }
+  var SESSION_EXPIRED = 'Your sign-in expired on this device — ' +
+    'sign out, sign back in, and try again.';
   function errMsg(error, fallback) {
+    // A stale/expired session makes PostgREST call RPCs as anon, which
+    // Postgres refuses with 42501 "permission denied for function …".
+    // That raw message reads like a database bug; translate it.
+    if (error && (error.code === '42501' ||
+        /permission denied for function/i.test(String(error.message || '')))) {
+      return SESSION_EXPIRED;
+    }
     return (error && error.message) ? error.message : fallback;
   }
   function nameFromEmail(email) {
@@ -245,6 +254,22 @@
   async function getSession() {
     var res = await sb.auth.getSession();
     return res.data.session || null;
+  }
+
+  // A live session, refreshing once if the stored one has lapsed
+  // (e.g. the tab sat open while accounts were switched in another
+  // tab, which can invalidate the refresh token). Null = signed out;
+  // callers must fail with SESSION_EXPIRED instead of letting the RPC
+  // go out as anon and bounce off Postgres with "permission denied".
+  async function ensureSession() {
+    var session = await getSession();
+    if (session) return session;
+    try {
+      var res = await sb.auth.refreshSession();
+      return (res.data && res.data.session) || null;
+    } catch (e) {
+      return null;
+    }
   }
 
   /**
@@ -2293,6 +2318,7 @@
     if (!name) return fail('Give the new family a name first.');
     if (!ctx) await loadContext();
     if (!isMultiCtx()) return fail(MULTI_FAMILY_PENDING);
+    if (!(await ensureSession())) return fail(SESSION_EXPIRED);
     var memberships = ctx.memberships || [];
     var canCreate = memberships.length === 0 || memberships.some(function (m) {
       return m.role !== 'child' && m.link_status === 'active';
@@ -2326,6 +2352,7 @@
     }
     if (!ctx) await loadContext();
     if (!isMultiCtx()) return fail(MULTI_FAMILY_PENDING);
+    if (!(await ensureSession())) return fail(SESSION_EXPIRED);
     var rpc = await callRpc('dada_join_additional_family',
       { p_code: code, p_role: role });
     if (rpc.missing) return fail(MULTI_FAMILY_PENDING);
