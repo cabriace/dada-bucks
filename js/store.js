@@ -614,7 +614,7 @@
     if (!password) return fail('Type your password to confirm.');
     var res = await sb.auth.signInWithPassword(
       { email: session.user.email, password: password });
-    if (res.error) return fail('That password doesn’t match — nothing was deleted.');
+    if (res.error) return fail('That password doesn’t match — nothing was changed.');
     return { ok: true };
   }
 
@@ -1702,10 +1702,14 @@
     return { ok: true, vault: rpc.data && rpc.data.vault, cap: rpc.data && rpc.data.cap };
   }
 
-  async function resetEconomy() {
+  // Danger-zone reset: password re-checked first (typed RESET is
+  // enforced in the UI), same guardrail pattern as account deletion.
+  async function resetEconomy(password) {
     if (!ctx || !ctx.profile || ctx.profile.role === 'child') {
       return fail('Only a grown-up can reset the Bucks.');
     }
+    var check = await reauth(password);
+    if (!check.ok) return check;
     var rpc = await callRpc('dada_reset_economy', {});
     if (rpc.missing) return resetEconomyDirect();
     if (rpc.error) return fail(errMsg(rpc.error, 'Could not reset the Bucks.'));
