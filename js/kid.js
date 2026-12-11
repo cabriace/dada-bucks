@@ -433,7 +433,7 @@
         '<div class="progress" style="margin-top:8px;"><div class="progress-fill" style="width:' + pct + '%;"></div></div>' +
         '<p class="muted" style="margin:10px 0 0;">' +
           (s.savingsRate === 0
-            ? 'Save ' + toNext + ' Bucks and your savings start growing all by themselves!'
+            ? 'Save ' + toNext + ' DB and it grows by itself!'
             : 'Only ' + toNext + ' more Bucks saved and you’ll earn ' + (s.savingsRate + 1) + ' a day!') +
         '</p>' +
       '</button>' +
