@@ -277,6 +277,8 @@
       refresh();
     });
     document.getElementById('btn-strike-reset').addEventListener('click', async function () {
+      if (!confirm('Are you sure you want to reset today’s strikes' +
+          (S ? ' for ' + S.child.name : '') + '?')) return;
       await Store.resetStrikes(currentChildId());
       toast('Strikes reset. Fresh start! 🌈');
       refresh();
@@ -487,7 +489,20 @@
     var dangerCard =
       '<div class="card card-pink" data-settings-section="security">' +
         '<div class="card-title">Danger zone ⚠️</div>' +
-        '<div class="label" style="margin-top:12px; color:#dc2626;">Delete account</div>' +
+        '<div class="label" style="margin-top:12px; color:#dc2626;">Reset Bucks &amp; history</div>' +
+        '<p class="muted" style="margin:6px 0 0;">⚠️ This wipes the family economy: the vault goes back to full' +
+          (S ? ' (' + S.vaultCap + ' DB)' : '') +
+          ', every child’s stash and savings go to 0, and requests, progress and history are cleared. ' +
+          'Tasks, treats and accounts stay. This cannot be undone.</p>' +
+        (S
+          ? '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:10px;">' +
+              '<input class="input" id="pf-reset-pass" type="password" placeholder="Your password" autocomplete="current-password" style="flex:1; min-width:160px;">' +
+              '<input class="input" id="pf-reset-confirm" placeholder="Type RESET" autocomplete="off" style="flex:1; min-width:130px;">' +
+            '</div>' +
+            '<button class="btn btn-danger" id="btn-reset-all" style="margin-top:10px;">Reset Bucks &amp; history</button>'
+          : '<p class="muted" style="margin:8px 0 0;">Link a child first — there is nothing to reset yet.</p>') +
+        '<div style="border-top:3px dashed rgba(26,26,46,0.25); margin-top:18px;"></div>' +
+        '<div class="label" style="margin-top:14px; color:#dc2626;">Delete account</div>' +
         '<p class="muted" style="margin:6px 0 0;">Delete my account permanently. If other family members are still linked, this is refused so nobody gets stranded — remove them first.</p>' +
         '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:10px;">' +
           '<input class="input" id="pf-del-pass" type="password" placeholder="Your password" autocomplete="current-password" style="flex:1; min-width:160px;">' +
@@ -701,7 +716,7 @@
       '<div class="hub-group-title">General</div>' +
       '<div class="hub-list">' +
         hubRow('account', '👤', 'hub-icon-cyan', 'Account Details', 'Name, picture, phone &amp; email') +
-        hubRow('security', '🔐', 'hub-icon-pink', 'Security', 'Password &amp; delete account') +
+        hubRow('security', '🔐', 'hub-icon-pink', 'Security', 'Password, reset &amp; delete account') +
         hubRow('family', '👨‍👩‍👧', 'hub-icon-yellow', 'Family',
           'Linking code, requests &amp; members', LINKS.length || 0) +
       '</div>' +
@@ -731,14 +746,8 @@
             (S ? esc(S.child.name) + ': ' + S.day.strikes + ' of ' + Store.MAX_STRIKES + ' today' : noChildSub) +
           '</span></span>' +
         '</button>' +
-        '<button class="hub-row hub-row-danger" id="btn-reset-all"' + (S ? '' : ' disabled') + '>' +
-          '<span class="hub-row-icon" aria-hidden="true">♻️</span>' +
-          '<span class="hub-row-main"><span class="hub-row-label">Reset Bucks &amp; history</span>' +
-          '<span class="hub-row-sub">' +
-            (S ? 'Vault back to full (' + S.vaultCap + ' DB), stashes &amp; savings to 0' : noChildSub) +
-          '</span></span>' +
-        '</button>' +
-      '</div>';
+      '</div>' +
+      '<p class="muted" style="margin:10px 4px 0; color:#fff;">♻️ Reset Bucks &amp; history lives in <strong>Security → Danger zone</strong> now — password + type RESET, so it can’t happen by accident.</p>';
   }
 
   function wireSettingsPage() {
@@ -781,6 +790,7 @@
     var btn = document.getElementById('btn-strike-reset-2');
     if (!btn || !S) return;
     btn.addEventListener('click', async function () {
+      if (!confirm('Are you sure you want to reset today’s strikes for ' + S.child.name + '?')) return;
       await Store.resetStrikes(currentChildId());
       toast('Strikes reset. Fresh start! 🌈');
       refresh();
@@ -791,11 +801,13 @@
     var btn = document.getElementById('btn-reset-all');
     if (!btn || !S) return;
     btn.addEventListener('click', async function () {
-      if (confirm('Reset the Bucks? The vault goes back to full, every child’s stash and savings go to 0, and history is cleared.')) {
-        var rr = await Store.resetEconomy();
-        toast(rr.ok ? 'Fresh start! Vault is full again.' : rr.reason);
-        refresh();
+      if (document.getElementById('pf-reset-confirm').value.trim() !== 'RESET') {
+        toast('Type RESET to confirm.'); return;
       }
+      if (!confirm('⚠️ Reset Bucks & history? The vault goes back to full, every child’s stash and savings go to 0, and history is cleared. This cannot be undone.')) return;
+      var rr = await Store.resetEconomy(document.getElementById('pf-reset-pass').value);
+      toast(rr.ok ? 'Fresh start! Vault is full again.' : rr.reason);
+      if (rr.ok) refresh();
     });
   }
 
