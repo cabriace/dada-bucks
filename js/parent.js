@@ -15,6 +15,13 @@
  * so a request a child sends from their iPad appears here on its own.
  *
  * Sections: Home · Earn · Requests · Settings
+ *
+ * Multi-family v1: everything on this page is scoped to the ACTIVE
+ * grown-up family (switcher card at the top when there are several;
+ * Settings → Family lists/creates/joins families). A person who is
+ * also a child in another family gets a "Kid view" link in the header.
+ * Pre-migration the page is the single-family page as before, plus a
+ * quiet note in Settings → Family.
  */
 (function () {
   'use strict';
@@ -37,12 +44,75 @@
   var myAvatar = null;   // avatar chosen in the Settings profile editor
   var txExpanded = false; // transaction history: recent 5, expandable
   var settingsPage = null; // Settings hub: null = hub root, else sub-page id
+  var unsubscribeFn = null;      // realtime unsubscribe (active-family scoped)
+  var subscribedFamilyId = null; // family the realtime channel watches
 
   var tabsEl = document.getElementById('tabs');
   var viewEl = document.getElementById('view');
   var switcherEl = document.getElementById('child-switcher');
 
   function currentChildId() { return CTX ? CTX.currentChildId : null; }
+
+  /* ------------------------------------------------- multi-family helpers */
+  function memberships() { return (CTX && CTX.memberships) || []; }
+  function grownMemberships() {
+    return memberships().filter(function (m) {
+      return m.role !== 'child' && m.link_status === 'active';
+    });
+  }
+  function hasActiveGrown() {
+    if (!CTX) return false;
+    if (!CTX.multiFamily) {
+      return !!(CTX.profile && CTX.profile.role !== 'child' &&
+                CTX.profile.link_status === 'active');
+    }
+    return grownMemberships().length > 0;
+  }
+  function hasKidMembership() {
+    return memberships().some(function (m) {
+      return m.role === 'child' && m.link_status === 'active';
+    });
+  }
+  function familyDisplayName(m) {
+    return (m && m.name) || 'My family';
+  }
+  function activeFamilyName() {
+    if (CTX && CTX.family && CTX.family.name) return CTX.family.name;
+    var found = null;
+    memberships().forEach(function (m) {
+      if (m.family_id === (CTX && CTX.activeFamilyId)) found = m;
+    });
+    return familyDisplayName(found);
+  }
+  function membershipRoleLabel(m) {
+    if (m.role === 'parent') return 'Admin';
+    if (m.role === 'coparent') return 'Co-Parent';
+    return 'Child';
+  }
+  // Header "Kid view" link — only for people who are also an active
+  // child somewhere. Kept in sync on every render.
+  function syncKidViewLink() {
+    var signOut = document.getElementById('sign-out');
+    if (!signOut || !signOut.parentNode) return;
+    var link = document.getElementById('kid-view-link');
+    if (CTX && CTX.multiFamily && hasKidMembership()) {
+      if (!link) {
+        link = document.createElement('a');
+        link.id = 'kid-view-link';
+        link.className = 'btn btn-small';
+        link.href = 'kid.html';
+        link.textContent = '🧒 Kid view';
+        signOut.parentNode.insertBefore(link, signOut);
+      }
+    } else if (link) {
+      link.parentNode.removeChild(link);
+    }
+  }
+  function restartSubscription() {
+    if (unsubscribeFn) unsubscribeFn();
+    subscribedFamilyId = CTX ? CTX.activeFamilyId : null;
+    unsubscribeFn = Store.subscribe(function () { refresh(); });
+  }
 
   /* ------------------------------------------------------------ utilities */
   function esc(s) {
@@ -119,9 +189,20 @@
     if (refreshing || !CTX) return;
     refreshing = true;
     try {
+      // Reload the context too: memberships, the active family and its
+      // children can change under us (link approved, family switched
+      // on another device, multi-family just activated).
+      var prevChild = currentChildId();
+      var fresh = await Store.loadContext({ view: 'parent' });
+      if (fresh) CTX = fresh;
+      if (!hasActiveGrown()) { window.location.replace('index.html'); return; }
+      if (prevChild && CTX.children.some(function (c) { return c.id === prevChild; })) {
+        Store.setCurrentChild(prevChild);
+      }
+      if (subscribedFamilyId !== CTX.activeFamilyId) restartSubscription();
       var childId = currentChildId();
       var results = await Promise.all([
-        childId ? Store.loadSnapshot(childId) : Promise.resolve(null),
+        childId ? Store.loadSnapshot(childId, CTX.activeFamilyId) : Promise.resolve(null),
         Store.listPendingRequests(),
         Store.listPendingMembers(),
         Store.listFamilyMembers()
@@ -140,21 +221,64 @@
 
   /* ------------------------------------------------------------ tab shell */
   function renderSwitcher() {
+    syncKidViewLink();
+    if (!CTX) { switcherEl.innerHTML = ''; return; }
+    var grown = grownMemberships();
+    var showFamily = !!(CTX.multiFamily && grown.length);
+    if (!showFamily && !CTX.children.length) { switcherEl.innerHTML = ''; return; }
+
+    // Active family is always obvious post-migration; with several
+    // grown-up families it becomes a switcher. Every family has its
+    // own vault, tasks, treats, code and members.
+    var familyRow = '';
+    if (showFamily) {
+      familyRow =
+        '<div class="family-switcher-row">' +
+          '<span class="label" style="white-space:nowrap;">🏠 Family</span>' +
+          (grown.length > 1
+            ? '<select class="input" id="family-select" style="flex:1;" aria-label="Choose which family you are managing">' +
+                grown.map(function (m) {
+                  return '<option value="' + m.family_id + '"' +
+                    (m.family_id === CTX.activeFamilyId ? ' selected' : '') + '>' +
+                    esc(familyDisplayName(m) + ' (' + membershipRoleLabel(m) + ')') + '</option>';
+                }).join('') +
+              '</select>'
+            : '<strong class="family-switcher-name">' + esc(activeFamilyName()) + '</strong>') +
+        '</div>';
+    }
     // A "Managing" dropdown, always visible once a child is linked, so
     // it's obvious where to switch when more children join the family.
-    // Every child in the family shares the one linking code.
-    if (!CTX || !CTX.children.length) { switcherEl.innerHTML = ''; return; }
+    var childRow = '';
+    if (CTX.children.length) {
+      childRow =
+        '<div class="family-switcher-row">' +
+          '<span class="label" style="white-space:nowrap;">🧒 Managing</span>' +
+          '<select class="input" id="child-select" style="flex:1;" aria-label="Choose which child you are managing">' +
+            CTX.children.map(function (c) {
+              return '<option value="' + c.id + '"' + (c.id === currentChildId() ? ' selected' : '') + '>' +
+                esc((c.avatar || '😀') + ' ' + (c.display_name || 'Kid')) + '</option>';
+            }).join('') +
+          '</select>' +
+        '</div>';
+    } else if (showFamily) {
+      childRow = '<p class="muted" style="margin:4px 0 0;">No kids linked in this family yet — share its linking code from Settings → Family.</p>';
+    }
     switcherEl.innerHTML =
-      '<div class="card" style="padding:12px 16px; margin-bottom:16px; display:flex; align-items:center; gap:12px;">' +
-        '<span class="label" style="white-space:nowrap;">🧒 Managing</span>' +
-        '<select class="input" id="child-select" style="flex:1;" aria-label="Choose which child you are managing">' +
-          CTX.children.map(function (c) {
-            return '<option value="' + c.id + '"' + (c.id === currentChildId() ? ' selected' : '') + '>' +
-              esc((c.avatar || '😀') + ' ' + (c.display_name || 'Kid')) + '</option>';
-          }).join('') +
-        '</select>' +
-      '</div>';
-    document.getElementById('child-select').addEventListener('change', function (ev) {
+      '<div class="card family-switcher">' + familyRow + childRow + '</div>';
+
+    var famSelect = document.getElementById('family-select');
+    if (famSelect) famSelect.addEventListener('change', async function (ev) {
+      var r = await Store.setActiveFamily(ev.target.value);
+      if (!r.ok) { toast(r.reason); render(); return; }
+      CTX = r.context;
+      REMOVE_TARGET = null;
+      txExpanded = false;
+      restartSubscription();
+      toast('Now managing ' + activeFamilyName() + ' 🏠');
+      refresh();
+    });
+    var childSelect = document.getElementById('child-select');
+    if (childSelect) childSelect.addEventListener('change', function (ev) {
       txExpanded = false;
       Store.setCurrentChild(ev.target.value);
       refresh();
@@ -402,7 +526,7 @@
 
   /* ---------------------------------------------------------- SETTINGS */
   function renderSettings() {
-    var isAdmin = CTX.profile.role === 'parent';
+    var isAdmin = Store.isAdmin(); // admin of the ACTIVE family
     var linkRows = LINKS.length
       ? LINKS.map(function (c) {
           var isCo = c.role === 'coparent';
@@ -421,10 +545,75 @@
         }).join('')
       : '<p class="muted">Nobody waiting right now. When a child or co-parent signs up with your linking code, they’ll appear here — nobody joins on the code alone.</p>';
 
-    // Hub section: Family (linking code + rotate).
+    // Hub section: My families (multi-family). Pre-migration this is a
+    // quiet note only — no dead buttons.
+    var myFamiliesCard;
+    if (!CTX.multiFamily) {
+      myFamiliesCard =
+        '<div class="card" data-settings-section="family">' +
+          '<div class="card-title">My families 🏠</div>' +
+          '<p class="muted" style="margin:8px 0 0;">More than one household? Creating, joining and ' +
+          'switching between families activates after the database update. Until then, ' +
+          'Dada Bucks keeps working with your one family exactly as today.</p>' +
+        '</div>';
+    } else {
+      var familyRows = memberships().map(function (m) {
+        if (m.link_status === 'pending') {
+          return '<div class="chip" style="flex-wrap:wrap;">' +
+            '<span style="font-size:28px;">⏳</span>' +
+            '<div style="flex:1; min-width:140px;"><strong>Waiting for a yes</strong> ' +
+            '<span class="badge">' + membershipRoleLabel(m) + ' · Pending</span>' +
+            '<div class="task-meta">A grown-up in that family needs to approve you in their Settings → Link requests.</div></div>' +
+          '</div>';
+        }
+        var isActive = m.family_id === CTX.activeFamilyId && m.role !== 'child';
+        var action = m.role === 'child'
+          ? '<a class="btn btn-small" href="kid.html">🧒 Kid view</a>'
+          : isActive
+            ? '<span class="badge">Active</span>'
+            : '<button class="btn btn-small btn-primary" data-switch-family="' + m.family_id + '">Switch</button>';
+        return '<div class="chip" style="flex-wrap:wrap;">' +
+          '<span style="font-size:28px;">' + (m.role === 'child' ? '🧒' : '🏠') + '</span>' +
+          '<div style="flex:1; min-width:140px;"><strong>' + esc(familyDisplayName(m)) + '</strong> ' +
+          '<span class="badge">' + membershipRoleLabel(m) + '</span></div>' +
+          action +
+        '</div>';
+      }).join('');
+      myFamiliesCard =
+        '<div class="card" data-settings-section="family">' +
+          '<div class="card-title">My families 🏠</div>' +
+          '<p class="muted">Each family has its own vault, tasks, treats, linking code and members. ' +
+          'Everything on this page — code, requests, members below — is for the active family: ' +
+          '<strong style="color:#1A1A2E;">' + esc(activeFamilyName()) + '</strong>.</p>' +
+          '<div class="stack" style="gap:10px;">' + familyRows + '</div>' +
+          (isAdmin
+            ? '<div class="label" style="margin-top:16px;">Rename this family (admin)</div>' +
+              '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:8px;">' +
+                '<input class="input" id="mf-rename" maxlength="60" placeholder="Family name" value="' +
+                  esc((CTX.family && CTX.family.name) || '') + '" style="flex:1; min-width:180px;">' +
+                '<button class="btn" id="mf-rename-save">Save name</button>' +
+              '</div>'
+            : '') +
+          '<div class="label" style="margin-top:16px;">Create a new family</div>' +
+          '<p class="muted" style="margin:6px 0 0;">Start a second household — you’ll be its admin, with a fresh vault, starter tasks and treats, and its own linking code.</p>' +
+          '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:8px;">' +
+            '<input class="input" id="mf-new-name" maxlength="60" placeholder="e.g. Mom’s house" style="flex:1; min-width:180px;">' +
+            '<button class="btn btn-primary" id="mf-create">Create family</button>' +
+          '</div>' +
+          '<div class="label" style="margin-top:16px;">Join a family as co-parent</div>' +
+          '<p class="muted" style="margin:6px 0 0;">Type that family’s linking code. You’ll wait for its admin to say yes — the code alone lets nobody in.</p>' +
+          '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:8px;">' +
+            '<input class="input" id="mf-join-code" maxlength="8" autocomplete="off" placeholder="Linking code" style="flex:1; min-width:160px; text-transform:uppercase;">' +
+            '<button class="btn" id="mf-join">Join as co-parent</button>' +
+          '</div>' +
+        '</div>';
+    }
+
+    // Hub section: Family (linking code + rotate), scoped to active family.
     var familyCard =
       '<div class="card card-yellow" data-settings-section="family">' +
-        '<div class="card-title">Your family</div>' +
+        '<div class="card-title">Your family' +
+          (CTX.multiFamily ? ' — ' + esc(activeFamilyName()) : '') + '</div>' +
         '<div class="label" style="margin-top:10px;">Linking code — share it with your kids &amp; co-parents</div>' +
         '<div class="big-number" style="font-size:44px; letter-spacing:0.12em; margin-top:4px;">' +
           esc((CTX.family && CTX.family.linking_code) || '••••••••') + '</div>' +
@@ -505,7 +694,11 @@
           : '<p class="muted" style="margin:8px 0 0;">Link a child first — there is nothing to reset yet.</p>') +
         '<div style="border-top:3px dashed rgba(26,26,46,0.25); margin-top:18px;"></div>' +
         '<div class="label" style="margin-top:14px; color:#dc2626;">Delete account</div>' +
-        '<p class="muted" style="margin:6px 0 0;">Delete my account permanently. If other family members are still linked, this is refused so nobody gets stranded — remove them first.</p>' +
+        '<p class="muted" style="margin:6px 0 0;">Delete my account permanently. ' +
+          (CTX.multiFamily
+            ? 'The guards span every family you belong to: this is refused while you are the admin of a family with members still linked, or while kids in any of your families would be left with no grown-up — sort those families out first.'
+            : 'If other family members are still linked, this is refused so nobody gets stranded — remove them first.') +
+          '</p>' +
         '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:10px;">' +
           '<input class="input" id="pf-del-pass" type="password" placeholder="Your password" autocomplete="current-password" style="flex:1; min-width:160px;">' +
           '<input class="input" id="pf-del-confirm" placeholder="Type DELETE" autocomplete="off" style="flex:1; min-width:130px;">' +
@@ -543,17 +736,23 @@
       : '<p class="muted">No family members yet.</p>';
     var removePanel = REMOVE_TARGET
       ? '<div class="label" style="margin-top:18px; color:#dc2626;">Remove ' + esc(REMOVE_TARGET.name) + '?</div>' +
-        '<p class="muted" style="margin:6px 0 0;">This permanently deletes ' +
-        (REMOVE_TARGET.kind === 'child'
-          ? 'that child’s account. Their Bucks return to the vault.'
-          : 'that co-parent’s account. They will not be able to sign back in.') +
+        '<p class="muted" style="margin:6px 0 0;">' +
+        (CTX.multiFamily
+          ? 'This removes them from <strong style="color:#1A1A2E;">this family (' + esc(activeFamilyName()) + ')</strong>' +
+            (REMOVE_TARGET.kind === 'child' ? ' and their Bucks here return to this vault.' : '.') +
+            ' Their account is deleted only if they belong to no other family — pockets and memberships elsewhere are untouched.'
+          : 'This permanently deletes ' +
+            (REMOVE_TARGET.kind === 'child'
+              ? 'that child’s account. Their Bucks return to the vault.'
+              : 'that co-parent’s account. They will not be able to sign back in.')) +
         ' If the linking code may have leaked, make a new code afterwards too.</p>' +
         '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:10px;">' +
           '<input class="input" id="rm-pass" type="password" placeholder="Your password" autocomplete="current-password" style="flex:1; min-width:160px;">' +
           '<input class="input" id="rm-confirm" placeholder="Type DELETE" autocomplete="off" style="flex:1; min-width:130px;">' +
         '</div>' +
         '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:10px;">' +
-          '<button class="btn btn-danger" id="btn-remove-member">Remove permanently</button>' +
+          '<button class="btn btn-danger" id="btn-remove-member">' +
+            (CTX.multiFamily ? 'Remove from this family' : 'Remove permanently') + '</button>' +
           '<button class="btn" id="btn-remove-cancel">Cancel</button>' +
         '</div>'
       : '<p class="muted" style="margin:12px 0 0;">Wrong person got in through a leaked code? Remove them here, then make a new linking code above.' +
@@ -695,7 +894,7 @@
       var bodies = {
         account: profileCard + emailCard,
         security: securityCard + dangerCard,
-        family: familyCard + linksCard + childrenCard,
+        family: myFamiliesCard + familyCard + linksCard + childrenCard,
         vault: vaultCard + strikesCard,
         tasks: tasksCard,
         treats: treatsCard,
@@ -745,7 +944,9 @@
         hubRow('account', '👤', 'hub-icon-cyan', 'Account Details', 'Name, picture, phone &amp; email') +
         hubRow('security', '🔐', 'hub-icon-pink', 'Security', 'Password, reset &amp; delete account') +
         hubRow('family', '👨‍👩‍👧', 'hub-icon-yellow', 'Family',
-          'Linking code, requests &amp; members', LINKS.length || 0) +
+          CTX.multiFamily
+            ? esc(activeFamilyName()) + ' · code, requests &amp; members'
+            : 'Linking code, requests &amp; members', LINKS.length || 0) +
       '</div>' +
 
       '<div class="hub-group-title">Family &amp; Bucks</div>' +
@@ -953,6 +1154,46 @@
   }
 
   function wireFamilyCards() {
+    viewEl.querySelectorAll('[data-switch-family]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        var r = await Store.setActiveFamily(btn.getAttribute('data-switch-family'));
+        if (!r.ok) { toast(r.reason); return; }
+        CTX = r.context;
+        REMOVE_TARGET = null;
+        txExpanded = false;
+        restartSubscription();
+        toast('Now managing ' + activeFamilyName() + ' 🏠');
+        refresh();
+      });
+    });
+    var createBtn = document.getElementById('mf-create');
+    if (createBtn) createBtn.addEventListener('click', async function () {
+      var r = await Store.createAdditionalFamily(
+        document.getElementById('mf-new-name').value);
+      if (!r.ok) { toast(r.reason); return; }
+      CTX = r.context;
+      REMOVE_TARGET = null;
+      restartSubscription();
+      toast('Family created! Its linking code is ' + (r.code || 'in Settings') + ' 🎉');
+      refresh();
+    });
+    var joinBtn = document.getElementById('mf-join');
+    if (joinBtn) joinBtn.addEventListener('click', async function () {
+      var r = await Store.joinAdditionalFamily(
+        document.getElementById('mf-join-code').value, 'coparent');
+      if (!r.ok) { toast(r.reason); return; }
+      CTX = r.context;
+      toast('Request sent — that family’s admin needs to say yes. ⏳');
+      refresh();
+    });
+    var renameBtn = document.getElementById('mf-rename-save');
+    if (renameBtn) renameBtn.addEventListener('click', async function () {
+      var r = await Store.renameFamily(document.getElementById('mf-rename').value);
+      if (!r.ok) { toast(r.reason); return; }
+      CTX = r.context;
+      toast('Family renamed to ' + r.name + ' 🏠');
+      refresh();
+    });
     var rotate = document.getElementById('btn-rotate-code');
     if (rotate) rotate.addEventListener('click', async function () {
       if (!confirm('Make a new linking code? The old code will stop working right away.')) return;
@@ -983,15 +1224,19 @@
         toast('Type DELETE to confirm.'); return;
       }
       var target = REMOVE_TARGET;
-      if (!confirm('Remove ' + target.name + ' permanently? This deletes their account and cannot be undone.')) return;
+      if (!confirm(CTX.multiFamily
+        ? 'Remove ' + target.name + ' from this family (' + activeFamilyName() + ')? Their account is deleted only if they belong to no other family. This cannot be undone.'
+        : 'Remove ' + target.name + ' permanently? This deletes their account and cannot be undone.')) return;
       var password = document.getElementById('rm-pass').value;
       var r = target.kind === 'child'
         ? await Store.deleteChildAccount(target.id, password)
         : await Store.removeCoparent(target.id, password);
       if (!r.ok) { toast(r.reason); return; }
       REMOVE_TARGET = null;
-      CTX = await Store.loadContext();
-      toast(target.name + ' removed.');
+      CTX = await Store.loadContext({ view: 'parent' });
+      toast(r.removedAccount === false
+        ? target.name + ' removed from this family. Their account and other families are untouched.'
+        : target.name + ' removed.');
       // They knew the linking code — offer a fresh one right away.
       if (confirm(target.name + ' knew the linking code. Make a new linking code now so the old one stops working?')) {
         var rr = await Store.rotateLinkingCode();
@@ -1006,7 +1251,7 @@
       btn.addEventListener('click', async function () {
         var r = await Store.confirmMember(btn.getAttribute('data-confirm'));
         if (!r.ok) { toast(r.reason); return; }
-        CTX = await Store.loadContext();
+        CTX = await Store.loadContext({ view: 'parent' });
         toast(r.role === 'coparent' ? 'Co-parent linked! 🎉' : 'Linked! Their Bucks are open. 🎉');
         refresh();
       });
@@ -1025,10 +1270,11 @@
   async function boot() {
     var session = await Store.getSession();
     if (!session) { window.location.replace('index.html'); return; }
-    CTX = await Store.loadContext();
+    CTX = await Store.loadContext({ view: 'parent' });
     if (!CTX || !CTX.profile) { window.location.replace('index.html'); return; }
-    if (CTX.profile.link_status === 'pending') { window.location.replace('index.html'); return; }
-    if (CTX.profile.role === 'child') { window.location.replace('kid.html'); return; }
+    // Post-migration: any active grown-up membership opens this page
+    // (index.html routes everyone else). Pre-migration: legacy check.
+    if (!hasActiveGrown()) { window.location.replace('index.html'); return; }
 
     document.getElementById('whoami').textContent =
       'Hi, ' + (CTX.profile.display_name || 'Grown-up');
@@ -1037,8 +1283,7 @@
       window.location.replace('index.html');
     });
 
-    await refresh();
-    Store.subscribe(function () { refresh(); });
+    await refresh(); // also starts the active-family realtime channel
     window.addEventListener('focus', function () { refresh(); });
   }
 
