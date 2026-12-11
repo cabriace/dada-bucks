@@ -622,3 +622,105 @@ input, select { font-family: inherit; }
 ::-webkit-scrollbar-thumb { background: #1A1A2E; border-radius: 3px; }
 
 /* Settings hub rows/groups/back button: see .hub-* above. */
+
+/* ------------------------------------------------ multi-family v1 */
+/* Parent family switcher card (family row + Managing row). */
+.family-switcher {
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  display: grid;
+  gap: 10px;
+}
+.family-switcher-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.family-switcher-name {
+  font-size: 18px;
+  font-weight: 900;
+}
+
+/* Kid pockets: side by side, wrapping on small screens. Chunky navy
+   borders + hard shadows like the rest of V3; selected pocket is
+   yellow with a purple ring so "which house" is unmistakable. */
+.pocket-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.pocket-card {
+  position: relative;
+  flex: 1 1 200px;
+  min-width: 160px;
+  background: #A6EFFF;
+  border: 3px solid #1A1A2E;
+  border-radius: 24px;
+  box-shadow: 0 8px 0 #1A1A2E;
+  padding: 16px;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.pocket-card:nth-child(2n) { background: #B8FFC9; }
+.pocket-card.selected {
+  background: #FFD200;
+  box-shadow: 0 8px 0 #1A1A2E, 0 0 0 4px #7B5CFF;
+}
+.pocket-card.pocket-waiting { background: #FFB8D0; }
+.pocket-main {
+  display: block;
+  width: 100%;
+  background: none;
+  border: none;
+  padding: 0 34px 0 0;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+}
+.pocket-label {
+  display: block;
+  font-size: 15px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+.pocket-balance {
+  display: block;
+  font-size: 38px;
+  font-weight: 900;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.pocket-meta {
+  display: block;
+  font-weight: 800;
+  color: #3D3D5C;
+  font-size: 14px;
+}
+.pocket-edit {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  background: #fff;
+  border: 3px solid #1A1A2E;
+  border-radius: 12px;
+  box-shadow: 0 3px 0 #1A1A2E;
+  font-size: 16px;
+  line-height: 1;
+  padding: 6px 8px;
+  cursor: pointer;
+}
+.pocket-edit:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #1A1A2E;
+}
+/* Selected-pocket label banner on Shop / Savings / Me. */
+.pocket-banner {
+  display: inline-block;
+  background: #FFD200;
+  border: 3px solid #1A1A2E;
+  border-radius: 999px;
+  box-shadow: 0 4px 0 #1A1A2E;
+  font-weight: 900;
+  padding: 4px 16px;
+  margin-bottom: 14px;
+}
