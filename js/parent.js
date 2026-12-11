@@ -41,6 +41,7 @@
   var MEMBERS = [];      // all family profiles (admin/co-parents/children)
   var REMOVE_TARGET = null; // {id, name, kind:'child'|'coparent'} being removed
   var refreshing = false;
+  var refreshQueued = false; // realtime event landed mid-refresh
   var myAvatar = null;   // avatar chosen in the Settings profile editor
   var txExpanded = false; // transaction history: recent 5, expandable
   var settingsPage = null; // Settings hub: null = hub root, else sub-page id
@@ -134,6 +135,24 @@
     toast._t = setTimeout(function () { root.innerHTML = ''; }, 2600);
   }
 
+  // Instant updates must not eat unsaved typing: inputs the user has
+  // touched (data-dirty) keep their value across a realtime re-render,
+  // and scroll position is restored. Tab/sub-page already survive via
+  // activeTab/settingsPage state.
+  function snapshotDirtyInputs() {
+    var saved = {};
+    viewEl.querySelectorAll('input[id], textarea[id], select[id]').forEach(function (el) {
+      if (el.getAttribute('data-dirty')) saved[el.id] = el.value;
+    });
+    return saved;
+  }
+  function restoreDirtyInputs(saved) {
+    Object.keys(saved).forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) { el.value = saved[id]; el.setAttribute('data-dirty', '1'); }
+    });
+  }
+
   function strikeBadges(strikes) {
     var html = '<div class="strikes">';
     for (var i = 0; i < Store.MAX_STRIKES; i++) {
@@ -186,7 +205,8 @@
 
   /* --------------------------------------------------------------- refresh */
   async function refresh() {
-    if (refreshing || !CTX) return;
+    if (!CTX) return;
+    if (refreshing) { refreshQueued = true; return; }
     refreshing = true;
     try {
       // Reload the context too: memberships, the active family and its
@@ -211,11 +231,16 @@
       PENDING = results[1];
       LINKS = results[2];
       MEMBERS = results[3];
+      var dirty = snapshotDirtyInputs();
+      var scrollY = window.scrollY || 0;
       render();
+      restoreDirtyInputs(dirty);
+      if (scrollY) window.scrollTo(0, scrollY);
     } catch (e) {
       toast(e.message || 'Could not load — check your connection.');
     } finally {
       refreshing = false;
+      if (refreshQueued) { refreshQueued = false; refresh(); }
     }
   }
 
@@ -564,6 +589,8 @@
             '<div style="flex:1; min-width:140px;"><strong>Waiting for a yes</strong> ' +
             '<span class="badge">' + membershipRoleLabel(m) + ' · Pending</span>' +
             '<div class="task-meta">A grown-up in that family needs to approve you in their Settings → Link requests.</div></div>' +
+            '<button class="btn btn-small btn-danger" data-leave-family="' + m.family_id +
+              '" data-leave-pending="1">Cancel request</button>' +
           '</div>';
         }
         var isActive = m.family_id === CTX.activeFamilyId && m.role !== 'child';
@@ -572,11 +599,22 @@
           : isActive
             ? '<span class="badge">Active</span>'
             : '<button class="btn btn-small btn-primary" data-switch-family="' + m.family_id + '">Switch</button>';
+        // Leave (Dec 11): co-parents can leave a household themselves;
+        // admins cannot (adminship stays with the founder for now);
+        // an active child pocket is left from the kid view (Me →
+        // My Pockets), where the balance warning lives.
+        var leaveBtn = m.role === 'coparent'
+          ? '<button class="btn btn-small btn-danger" data-leave-family="' + m.family_id +
+            '" data-leave-name="' + esc(familyDisplayName(m)) + '">Leave</button>'
+          : '';
+        var adminNote = m.role === 'parent'
+          ? '<div class="task-meta">You are the admin here — admins can’t leave their family.</div>'
+          : '';
         return '<div class="chip" style="flex-wrap:wrap;">' +
           '<span style="font-size:28px;">' + (m.role === 'child' ? '🧒' : '🏠') + '</span>' +
           '<div style="flex:1; min-width:140px;"><strong>' + esc(familyDisplayName(m)) + '</strong> ' +
-          '<span class="badge">' + membershipRoleLabel(m) + '</span></div>' +
-          action +
+          '<span class="badge">' + membershipRoleLabel(m) + '</span>' + adminNote + '</div>' +
+          action + leaveBtn +
         '</div>';
       }).join('');
       myFamiliesCard =
@@ -1166,6 +1204,27 @@
         refresh();
       });
     });
+    viewEl.querySelectorAll('[data-leave-family]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        var pending = btn.getAttribute('data-leave-pending');
+        var name = btn.getAttribute('data-leave-name') || 'that family';
+        var msg = pending
+          ? 'Cancel your request to join that family? You can ask again later with the linking code.'
+          : 'Leave ' + name + '? You will lose access to that household right away. ' +
+            'Tasks and treats you made there stay and become the admin’s. ' +
+            'To come back you would need the linking code and the admin’s yes.';
+        if (!confirm(msg)) return;
+        var r = await Store.leaveFamily(btn.getAttribute('data-leave-family'));
+        if (!r.ok) { toast(r.reason); return; }
+        CTX = r.context;
+        REMOVE_TARGET = null;
+        txExpanded = false;
+        if (!hasActiveGrown()) { window.location.replace('index.html'); return; }
+        restartSubscription();
+        toast(pending ? 'Request cancelled.' : 'You left ' + name + '.');
+        refresh();
+      });
+    });
     var createBtn = document.getElementById('mf-create');
     if (createBtn) createBtn.addEventListener('click', async function () {
       var r = await Store.createAdditionalFamily(
@@ -1283,8 +1342,18 @@
       window.location.replace('index.html');
     });
 
+    // Mark typed-in fields so realtime re-renders preserve them.
+    viewEl.addEventListener('input', function (e) {
+      if (e.target && e.target.id) e.target.setAttribute('data-dirty', '1');
+    });
+    var refreshBtn = document.getElementById('refresh-btn');
+    if (refreshBtn) refreshBtn.addEventListener('click', function () { refresh(); });
+
     await refresh(); // also starts the active-family realtime channel
     window.addEventListener('focus', function () { refresh(); });
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) refresh();
+    });
   }
 
   boot().catch(function (e) {
