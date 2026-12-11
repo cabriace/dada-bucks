@@ -53,8 +53,9 @@ create table if not exists public.profiles (
 );
 
 -- The shared Vault for a family (starts full at 1000 pretend Bucks).
--- vault_cap is the family's total supply of Bucks; a parent can raise or
--- lower it in Settings (never below the Bucks already in circulation).
+-- vault_cap is the family's total supply of Bucks; the family ADMIN can
+-- raise or lower it in Settings (never below the Bucks already in
+-- circulation) — co-parents see it read-only.
 create table if not exists public.family_state (
   family_id uuid primary key references public.families on delete cascade,
   vault     int not null default 1000 check (vault >= 0),
@@ -72,15 +73,21 @@ create table if not exists public.child_state (
   interest_through date
 );
 
+-- created_by = the grown-up who made the task/treat (co-parent
+-- permissions: co-parents edit/delete only their own; the admin edits/
+-- deletes all; NULL — creator removed — counts as admin-owned). The
+-- Dec 10 migration adds/backfills this column on existing databases
+-- and enforces the rule in its RPCs.
 create table if not exists public.tasks (
-  id        uuid primary key default gen_random_uuid(),
-  family_id uuid not null references public.families on delete cascade,
-  name      text not null,
-  icon      text not null default '⭐',
-  payout    int not null check (payout > 0),
-  daily_max int not null check (daily_max > 0),
-  sort      int not null default 0,
-  active    bool not null default true,
+  id         uuid primary key default gen_random_uuid(),
+  family_id  uuid not null references public.families on delete cascade,
+  name       text not null,
+  icon       text not null default '⭐',
+  payout     int not null check (payout > 0),
+  daily_max  int not null check (daily_max > 0),
+  sort       int not null default 0,
+  active     bool not null default true,
+  created_by uuid references public.profiles on delete set null,
   created_at timestamptz not null default now()
 );
 
@@ -92,6 +99,7 @@ create table if not exists public.spend_items (
   price      int not null check (price > 0),
   unit_label text not null default 'each',
   max_qty    int,  -- null = no per-request cap
+  created_by uuid references public.profiles on delete set null,
   created_at timestamptz not null default now()
 );
 
