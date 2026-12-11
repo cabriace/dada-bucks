@@ -71,6 +71,172 @@
     toast._t = setTimeout(function () { root.innerHTML = ''; }, 2800);
   }
 
+  /* ------------------------------------------- request decision pop-up */
+  // When a grown-up approves/denies a spend request, a big friendly
+  // pop-up lands on the kid's screen right away (realtime refresh ->
+  // checkRequestDecisions). No false pops:
+  //  - First ever check on a device baselines silently: everything
+  //    already resolved is marked seen, pending ones are tracked.
+  //  - A request pops once when it flips pending -> approved/denied,
+  //    or when it was created AND decided while the app was closed
+  //    (resolved after the baseline) — so next open shows it once.
+  //  - Notified ids persist in memory + sessionStorage + localStorage
+  //    (per child), so refresh/re-render/realtime duplicates and
+  //    reopening never repeat a pop-up. Old history never replays.
+  var decisionQueue = [];
+  var decisionShowing = false;
+  var decisionNotifiedMem = {}; // id -> status, this page session
+
+  function decisionStorageKey() {
+    return 'dada-decisions-' + ((CTX && CTX.profile && CTX.profile.id) || 'kid');
+  }
+  function loadDecisionState() {
+    try {
+      var raw = window.localStorage.getItem(decisionStorageKey()) ||
+                window.sessionStorage.getItem(decisionStorageKey());
+      if (!raw) return null;
+      var st = JSON.parse(raw);
+      if (!st || typeof st !== 'object') return null;
+      st.pending = st.pending || {};
+      st.notified = st.notified || {};
+      return st;
+    } catch (e) { return null; }
+  }
+  function saveDecisionState(st) {
+    // Keep the notified set bounded (ids are uuids; 60 is plenty).
+    var ids = Object.keys(st.notified);
+    if (ids.length > 60) {
+      ids.slice(0, ids.length - 60).forEach(function (id) { delete st.notified[id]; });
+    }
+    try {
+      var raw = JSON.stringify(st);
+      window.localStorage.setItem(decisionStorageKey(), raw);
+      window.sessionStorage.setItem(decisionStorageKey(), raw);
+    } catch (e) { /* private mode etc. — memory set still dedupes */ }
+  }
+
+  async function checkRequestDecisions() {
+    if (!CTX || !CTX.profile || !Store.loadMyRequestStatuses) return;
+    var requests;
+    try {
+      requests = await Store.loadMyRequestStatuses();
+    } catch (e) { return; } // pop-up is a bonus; never break refresh
+    var ownId = CTX.profile.id;
+    requests = (requests || []).filter(function (r) { return r.childId === ownId; });
+
+    var st = loadDecisionState();
+    if (!st) {
+      // Fresh device / first ever check: baseline, no pops for history.
+      st = { baselineAt: Date.now(), pending: {}, notified: {} };
+      requests.forEach(function (r) {
+        if (r.status === 'pending') st.pending[r.id] = 1;
+        else { st.notified[r.id] = r.status; decisionNotifiedMem[r.id] = r.status; }
+      });
+      saveDecisionState(st);
+      return;
+    }
+
+    var fresh = [];
+    requests.forEach(function (r) {
+      if (r.status === 'pending') { st.pending[r.id] = 1; return; }
+      if (r.status !== 'approved' && r.status !== 'denied') return;
+      if (st.notified[r.id] || decisionNotifiedMem[r.id]) {
+        delete st.pending[r.id];
+        return;
+      }
+      var wasPending = !!st.pending[r.id];
+      var decidedSinceBaseline = r.resolvedAt && st.baselineAt &&
+        r.resolvedAt > st.baselineAt;
+      if (wasPending || decidedSinceBaseline) fresh.push(r);
+      // Mark before showing: duplicates/reloads can never re-pop.
+      st.notified[r.id] = r.status;
+      decisionNotifiedMem[r.id] = r.status;
+      delete st.pending[r.id];
+    });
+    saveDecisionState(st);
+
+    // Oldest decision first, queued one at a time.
+    fresh.sort(function (a, b) {
+      return (a.resolvedAt || a.createdAt || 0) - (b.resolvedAt || b.createdAt || 0);
+    });
+    for (var i = 0; i < fresh.length; i++) {
+      var details = null;
+      try { details = await Store.loadMyRequestDetails(fresh[i].id); } catch (e) {}
+      decisionQueue.push(details || fresh[i]);
+    }
+    showNextDecision();
+  }
+
+  function decisionPocketLabel(familyId) {
+    if (!multiPocket()) return '';
+    var label = '';
+    pockets().forEach(function (pk) {
+      if (pk.familyId === familyId && pk.linkStatus === 'active') label = pk.label;
+    });
+    return label;
+  }
+
+  function showNextDecision() {
+    if (decisionShowing || !decisionQueue.length) return;
+    decisionShowing = true;
+    var req = decisionQueue.shift();
+    var approved = req.status === 'approved';
+    var lines = req.lines || [];
+    var treatHtml = lines.length
+      ? '<div class="decision-treats">' + lines.map(function (l) {
+          return '<div class="decision-treat"><span aria-hidden="true">' + esc(l.icon || '🎁') +
+            '</span> ' + esc(l.name) + (l.qty > 1 ? ' × ' + l.qty : '') +
+            ' <strong>' + l.lineTotal + ' DB</strong></div>';
+        }).join('') + '</div>'
+      : (req.total ? '<p class="decision-total">' + req.total + ' DB</p>' : '');
+    var pocketLabel = decisionPocketLabel(req.familyId);
+    var burst = approved
+      ? '<div class="decision-burst" aria-hidden="true">' +
+          ['🎉', '⭐', '🪙', '🎊', '🌟', '🎉', '🪙', '⭐'].map(function (e, i) {
+            return '<span style="left:' + (6 + i * 12) + '%; animation-delay:' +
+              (i * 0.09) + 's;">' + e + '</span>';
+          }).join('') + '</div>'
+      : '';
+
+    var overlay = document.createElement('div');
+    overlay.className = 'decision-overlay';
+    overlay.innerHTML =
+      '<div class="decision-card ' + (approved ? 'decision-approved' : 'decision-denied') +
+        '" role="dialog" aria-modal="true" aria-live="polite" aria-labelledby="decision-title">' +
+        burst +
+        '<div class="decision-emoji" aria-hidden="true">' + (approved ? '🎉' : '💛') + '</div>' +
+        '<h2 class="decision-title" id="decision-title">' +
+          (approved ? 'Request approved!' : 'Not this time') + '</h2>' +
+        (pocketLabel ? '<div class="pocket-banner" style="margin:10px 0 0;">🏠 ' +
+          esc(pocketLabel) + ' pocket</div>' : '') +
+        treatHtml +
+        '<p class="decision-msg">' +
+          (approved
+            ? 'A grown-up said yes — enjoy! 🎈'
+            : 'Your request was denied — but your Bucks are still yours. Try again later! 💛') +
+        '</p>' +
+        '<button class="btn btn-primary btn-big decision-dismiss" type="button">' +
+          (approved ? 'Yay! 🎉' : 'Okay 💛') + '</button>' +
+      '</div>';
+
+    function dismiss() {
+      document.removeEventListener('keydown', onKey);
+      if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+      decisionShowing = false;
+      showNextDecision();
+    }
+    function onKey(e) { if (e.key === 'Escape') dismiss(); }
+    overlay.addEventListener('click', function (e) {
+      if (e.target === overlay) dismiss(); // tap outside
+    });
+    overlay.querySelector('.decision-dismiss')
+      .addEventListener('click', dismiss);
+    document.addEventListener('keydown', onKey);
+    document.body.appendChild(overlay);
+    var btn = overlay.querySelector('.decision-dismiss');
+    if (btn && btn.focus) btn.focus();
+  }
+
   function txRowHtml(t) {
     var plus = t.amount >= 0;
     return '<div class="tx-row">' +
@@ -366,6 +532,9 @@
       if (lastFamilyId && lastFamilyId !== CTX.activeFamilyId) cart = {};
       lastFamilyId = CTX.activeFamilyId;
       if (showPockets()) await Store.loadPockets();
+      // Decision pop-up check runs alongside the snapshot load; the
+      // modal lives on <body>, so the re-render below can't wipe it.
+      var decisionCheck = checkRequestDecisions();
       S = await Store.loadSnapshot(CTX.profile.id, CTX.activeFamilyId);
       if (subscribedKey !== pocketKey()) restartSubscription();
       var dirty = snapshotDirtyInputs();
@@ -373,6 +542,7 @@
       render();
       restoreDirtyInputs(dirty);
       if (scrollY) window.scrollTo(0, scrollY);
+      await decisionCheck;
     } catch (e) {
       toast(e.message || 'Could not load — check your connection.');
     } finally {
