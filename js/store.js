@@ -249,20 +249,53 @@
   // Insert the starter vault + task list + treat list for a brand-new
   // family. Runs right after the founding parent's profile exists (RLS
   // resolves current_family_id() from that profile).
-  async function seedFamily(fid) {
+  // Catalog ownership (Dec 10 co-parent permissions): tasks/treats carry
+  // created_by once the security migration adds the column. Until then
+  // the column does not exist live, so inserts try stamping it and
+  // quietly retry without it on a missing-column error only — and any
+  // row with no creator stamp counts as admin-owned (see
+  // checkCatalogOwnership), which is exactly right for the seeded lists.
+  function isMissingCreatedBy(error) {
+    if (!error) return false;
+    var msg = String(error.message || '');
+    return msg.indexOf('created_by') !== -1 &&
+      (error.code === 'PGRST204' || error.code === '42703' ||
+       /column/i.test(msg) || /schema cache/i.test(msg));
+  }
+  function stripCreatedBy(row) {
+    var copy = Object.assign({}, row);
+    delete copy.created_by;
+    return copy;
+  }
+  async function insertCatalogRows(table, rows) {
+    var res = await sb.from(table).insert(rows);
+    if (res.error && isMissingCreatedBy(res.error)) {
+      res = await sb.from(table).insert(rows.map(stripCreatedBy));
+    }
+    return res;
+  }
+  async function insertCatalogRow(table, row) {
+    var res = await sb.from(table).insert(row).select().single();
+    if (res.error && isMissingCreatedBy(res.error)) {
+      res = await sb.from(table).insert(stripCreatedBy(row)).select().single();
+    }
+    return res;
+  }
+
+  async function seedFamily(fid, creatorId) {
     var vs = await sb.from('family_state').insert({ family_id: fid, vault: VAULT_CAP, vault_cap: VAULT_CAP });
     if (vs.error) return fail(errMsg(vs.error, 'Could not set up the vault.'));
 
     var taskRows = seedTasks().map(function (t, i) {
-      return { family_id: fid, name: t.name, icon: t.icon, payout: t.payout, daily_max: t.daily_max, sort: i };
+      return { family_id: fid, name: t.name, icon: t.icon, payout: t.payout, daily_max: t.daily_max, sort: i, created_by: creatorId || null };
     });
-    var tr = await sb.from('tasks').insert(taskRows);
+    var tr = await insertCatalogRows('tasks', taskRows);
     if (tr.error) return fail(errMsg(tr.error, 'Could not set up the task list.'));
 
     var itemRows = seedSpendItems().map(function (s) {
-      return { family_id: fid, name: s.name, icon: s.icon, price: s.price, unit_label: s.unit_label, max_qty: s.max_qty };
+      return { family_id: fid, name: s.name, icon: s.icon, price: s.price, unit_label: s.unit_label, max_qty: s.max_qty, created_by: creatorId || null };
     });
-    var ir = await sb.from('spend_items').insert(itemRows);
+    var ir = await insertCatalogRows('spend_items', itemRows);
     if (ir.error) return fail(errMsg(ir.error, 'Could not set up the shop.'));
 
     return { ok: true };
@@ -305,7 +338,7 @@
     });
     if (profRes.error) return fail(errMsg(profRes.error, 'Could not save your profile.'));
 
-    var seeded = await seedFamily(familyId);
+    var seeded = await seedFamily(familyId, user.id);
     if (!seeded.ok) return seeded;
     ctx = null; // force a fresh context load
     return { ok: true, code: codeRes.data };
@@ -943,10 +976,20 @@
         avatar: (childProfile && childProfile.avatar) || '😀'
       },
       tasks: tasks.map(function (t) {
-        return { id: t.id, name: t.name, icon: t.icon, payout: t.payout, max: t.daily_max };
+        return {
+          id: t.id, name: t.name, icon: t.icon, payout: t.payout, max: t.daily_max,
+          createdBy: t.created_by || null,
+          mine: !!(t.created_by && ctx.profile && t.created_by === ctx.profile.id),
+          canEdit: isAdminCtx() || !!(t.created_by && ctx.profile && t.created_by === ctx.profile.id)
+        };
       }),
       spendItems: items.map(function (s) {
-        return { id: s.id, name: s.name, icon: s.icon, price: s.price, unit: s.unit_label, maxQty: s.max_qty };
+        return {
+          id: s.id, name: s.name, icon: s.icon, price: s.price, unit: s.unit_label, maxQty: s.max_qty,
+          createdBy: s.created_by || null,
+          mine: !!(s.created_by && ctx.profile && s.created_by === ctx.profile.id),
+          canEdit: isAdminCtx() || !!(s.created_by && ctx.profile && s.created_by === ctx.profile.id)
+        };
       }),
       progress: { counts: counts },
       day: { strikes: daily.strikes, earnedToday: daily.earned_today, forfeited: daily.forfeited },
@@ -1295,18 +1338,38 @@
   }
 
   /* --------------------------------------------------- task / treat admin */
+  // Co-parent permissions: the admin can edit/delete every task/treat;
+  // a co-parent only their OWN (created_by = them). No stamp (seeded
+  // lists, anything created before the migration adds the column, or a
+  // creator who was later removed) counts as admin-owned. This Store
+  // guard holds pre-migration; the migration's RPCs enforce the same
+  // rule server-side, where raw API calls can't bypass it.
+  async function checkCatalogOwnership(table, id, kind) {
+    if (isAdminCtx()) return { ok: true };
+    var res = await sb.from(table).select('*')
+      .eq('id', id).eq('family_id', familyId()).maybeSingle();
+    if (res.error) return fail(res.error.message);
+    if (!res.data) return fail(kind === 'task' ? 'Task not found.' : 'Treat not found.');
+    if (res.data.created_by && ctx.profile && res.data.created_by === ctx.profile.id) {
+      return { ok: true };
+    }
+    return fail('Only the grown-up who made that ' + kind +
+      ' (or the family admin) can change or delete it — ask them, or add your own below.');
+  }
+
   async function addTaskDirect(name, icon, payout, max) {
     name = String(name || '').trim().slice(0, 80);
     payout = Math.max(1, Math.floor(Number(payout) || 0));
     max = Math.max(1, Math.floor(Number(max) || 0));
     if (!name || !payout || !max) return fail('A task needs a name, payout and daily max.');
     var existing = await fetchTasks(familyId());
-    var res = await sb.from('tasks').insert({
+    var res = await insertCatalogRow('tasks', {
       family_id: familyId(), name: name,
       icon: String(icon || '⭐').trim().slice(0, 16) || '⭐',
       payout: payout, daily_max: max,
-      sort: existing.length
-    }).select().single();
+      sort: existing.length,
+      created_by: ctx.profile ? ctx.profile.id : null
+    });
     if (res.error) return fail(res.error.message);
     return { ok: true, task: res.data };
   }
@@ -1333,11 +1396,12 @@
     price = Math.max(1, Math.floor(Number(price) || 0));
     if (!name || !price) return fail('A treat needs a name and a price.');
     var mq = (maxQty === '' || maxQty == null) ? null : Math.max(1, Math.floor(Number(maxQty) || 1));
-    var res = await sb.from('spend_items').insert({
+    var res = await insertCatalogRow('spend_items', {
       family_id: familyId(), name: name,
       icon: String(icon || '🎁').trim().slice(0, 16) || '🎁',
-      price: price, unit_label: String(unit || 'each').trim().slice(0, 30) || 'each', max_qty: mq
-    }).select().single();
+      price: price, unit_label: String(unit || 'each').trim().slice(0, 30) || 'each', max_qty: mq,
+      created_by: ctx.profile ? ctx.profile.id : null
+    });
     if (res.error) return fail(res.error.message);
     return { ok: true, item: res.data };
   }
@@ -1401,8 +1465,8 @@
    * and savings), and the excess comes out of the vault.
    */
   async function setVaultCapDirect(newCap) {
-    if (!ctx || !ctx.profile || ctx.profile.role === 'child') {
-      return fail('Only a grown-up can change the vault max.');
+    if (!isAdminCtx()) {
+      return fail('Only the family admin can change the vault max — ask them if it needs changing.');
     }
     newCap = Math.floor(Number(newCap) || 0);
     if (!newCap || newCap < 1) return fail('The vault max needs to be at least 1 DB.');
@@ -1630,6 +1694,8 @@
 
   async function updateTask(id, patch) {
     if (!isParentCtx()) return fail('Only a grown-up can manage tasks.');
+    var own = await checkCatalogOwnership('tasks', id, 'task');
+    if (!own.ok) return own;
     var rpc = await callRpc('dada_update_task', {
       p_id: id,
       p_name: patch.name != null ? String(patch.name).trim().slice(0, 80) : null,
@@ -1644,6 +1710,8 @@
 
   async function deleteTask(id) {
     if (!isParentCtx()) return fail('Only a grown-up can manage tasks.');
+    var own = await checkCatalogOwnership('tasks', id, 'task');
+    if (!own.ok) return own;
     var rpc = await callRpc('dada_delete_task', { p_id: id });
     if (rpc.missing) return deleteTaskDirect(id);
     if (rpc.error) return fail(errMsg(rpc.error, 'Could not delete that task.'));
@@ -1666,6 +1734,8 @@
 
   async function updateSpendItem(id, patch) {
     if (!isParentCtx()) return fail('Only a grown-up can manage treats.');
+    var own = await checkCatalogOwnership('spend_items', id, 'treat');
+    if (!own.ok) return own;
     var clearMax = patch.maxQty !== undefined &&
       (patch.maxQty === '' || patch.maxQty === null);
     var rpc = await callRpc('dada_update_spend_item', {
@@ -1685,6 +1755,8 @@
 
   async function deleteSpendItem(id) {
     if (!isParentCtx()) return fail('Only a grown-up can manage treats.');
+    var own = await checkCatalogOwnership('spend_items', id, 'treat');
+    if (!own.ok) return own;
     var rpc = await callRpc('dada_delete_spend_item', { p_id: id });
     if (rpc.missing) return deleteSpendItemDirect(id);
     if (rpc.error) return fail(errMsg(rpc.error, 'Could not delete that treat.'));
@@ -1692,8 +1764,8 @@
   }
 
   async function setVaultCap(newCap) {
-    if (!ctx || !ctx.profile || ctx.profile.role === 'child') {
-      return fail('Only a grown-up can change the vault max.');
+    if (!isAdminCtx()) {
+      return fail('Only the family admin can change the vault max — ask them if it needs changing.');
     }
     var rpc = await callRpc('dada_set_vault_cap',
       { p_new_cap: Math.floor(Number(newCap) || 0) });
@@ -1705,8 +1777,8 @@
   // Danger-zone reset: password re-checked first (typed RESET is
   // enforced in the UI), same guardrail pattern as account deletion.
   async function resetEconomy(password) {
-    if (!ctx || !ctx.profile || ctx.profile.role === 'child') {
-      return fail('Only a grown-up can reset the Bucks.');
+    if (!isAdminCtx()) {
+      return fail('Only the family admin can reset Bucks & history — ask them if a fresh start is needed.');
     }
     var check = await reauth(password);
     if (!check.ok) return check;
