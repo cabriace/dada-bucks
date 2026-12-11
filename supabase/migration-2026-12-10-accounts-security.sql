@@ -9,6 +9,14 @@
 --     account entirely (dada_remove_coparent), e.g. a stranger accepted
 --     by mistake through a leaked code. Existing active co-parents are
 --     unaffected.
+--   * Co-parent permissions: anything the admin set up, a co-parent
+--     cannot change or delete. Vault max + Reset Bucks & history are
+--     ADMIN-ONLY (dada_set_vault_cap / dada_reset_economy require the
+--     founding parent). Tasks/treats gain created_by (backfilled to the
+--     family admin for existing rows; NULL — e.g. creator later removed
+--     — counts as admin-owned): co-parents add their own and edit/delete
+--     only their own; the admin edits/deletes all. Strike reset and
+--     removing a child stay open to co-parents.
 --   * Role-aware Row Level Security: pending members (child or co-parent)
 --     see only their own profile; active children can read only their
 --     own state/requests/
@@ -93,6 +101,31 @@ alter table public.child_state
   add column if not exists interest_through date;
 alter table public.family_state
   add column if not exists vault_cap int not null default 1000 check (vault_cap > 0);
+
+-- Catalog ownership (co-parent permissions). created_by points at the
+-- grown-up who made the task/treat; ON DELETE SET NULL so removing a
+-- co-parent never cascade-deletes their tasks/treats — the row stays,
+-- and a NULL creator counts as admin-owned from then on. Existing rows
+-- (the seeded lists and anything added before this migration) are
+-- backfilled to the family admin, so they are admin-owned too.
+alter table public.tasks
+  add column if not exists created_by uuid
+    references public.profiles on delete set null;
+alter table public.spend_items
+  add column if not exists created_by uuid
+    references public.profiles on delete set null;
+update public.tasks t
+  set created_by = (
+    select p.id from public.profiles p
+    where p.family_id = t.family_id and p.role = 'parent'
+    order by p.created_at limit 1)
+  where t.created_by is null;
+update public.spend_items s
+  set created_by = (
+    select p.id from public.profiles p
+    where p.family_id = s.family_id and p.role = 'parent'
+    order by p.created_at limit 1)
+  where s.created_by is null;
 
 -- Backfill any state rows a pre-migration partial failure may have
 -- missed, and repair a legacy vault that exceeds its cap (raise the cap
@@ -444,6 +477,10 @@ begin
     (v_family_id, 'iPad time', '📱', 1, 'per minute', 30),
     (v_family_id, 'Junk food', '🍟', 5, 'per serving', null),
     (v_family_id, 'Games', '🎮', 20, 'per 30 minutes', null);
+
+  -- Seeded lists belong to the founding admin (co-parent permissions).
+  update public.tasks set created_by = v_uid where family_id = v_family_id;
+  update public.spend_items set created_by = v_uid where family_id = v_family_id;
 
   return jsonb_build_object('ok', true, 'code', v_code, 'family_id', v_family_id);
 end;
@@ -1285,7 +1322,11 @@ begin
 end;
 $$;
 
--- Catalog admin (grown-up only).
+-- Catalog admin. Grown-ups add their own tasks/treats (stamped with
+-- created_by); editing/deleting is creator-or-admin only, so a
+-- co-parent cannot change or delete what the admin set up. A NULL
+-- created_by (creator removed, or a row the backfill could not assign)
+-- counts as admin-owned.
 create or replace function public.dada_add_task(
   p_name text, p_icon text, p_payout int, p_daily_max int)
 returns jsonb
@@ -1307,10 +1348,10 @@ begin
   end if;
   select count(*) into v_sort from public.tasks
     where family_id = prof.family_id and active;
-  insert into public.tasks (family_id, name, icon, payout, daily_max, sort)
+  insert into public.tasks (family_id, name, icon, payout, daily_max, sort, created_by)
   values (prof.family_id, left(trim(p_name), 80),
           left(coalesce(nullif(trim(coalesce(p_icon, '')), ''), '⭐'), 16),
-          p_payout, p_daily_max, v_sort)
+          p_payout, p_daily_max, v_sort, prof.id)
   returning id into v_id;
   return jsonb_build_object('ok', true, 'id', v_id);
 end;
@@ -1326,11 +1367,20 @@ set search_path = public
 as $$
 declare
   prof public.profiles;
+  v_created_by uuid;
 begin
   prof := public.dada_require_parent();
   if (p_payout is not null and (p_payout < 1 or p_payout > 100000))
      or (p_daily_max is not null and (p_daily_max < 1 or p_daily_max > 1000)) then
     raise exception 'That payout or daily max does not look right.';
+  end if;
+  select created_by into v_created_by from public.tasks
+    where id = p_id and family_id = prof.family_id;
+  if not found then
+    raise exception 'Task not found.';
+  end if;
+  if prof.role <> 'parent' and (v_created_by is null or v_created_by <> prof.id) then
+    raise exception 'Only the grown-up who made that task (or the family admin) can change or delete it — ask them, or add your own.';
   end if;
   update public.tasks set
     name = coalesce(nullif(left(trim(coalesce(p_name, '')), 80), ''), name),
@@ -1354,8 +1404,17 @@ set search_path = public
 as $$
 declare
   prof public.profiles;
+  v_created_by uuid;
 begin
   prof := public.dada_require_parent();
+  select created_by into v_created_by from public.tasks
+    where id = p_id and family_id = prof.family_id;
+  if not found then
+    raise exception 'Task not found.';
+  end if;
+  if prof.role <> 'parent' and (v_created_by is null or v_created_by <> prof.id) then
+    raise exception 'Only the grown-up who made that task (or the family admin) can change or delete it — ask them, or add your own.';
+  end if;
   update public.tasks set active = false
     where id = p_id and family_id = prof.family_id;
   if not found then
@@ -1383,12 +1442,12 @@ begin
      or (p_max_qty is not null and (p_max_qty < 1 or p_max_qty > 1000)) then
     raise exception 'A treat needs a name and a price.';
   end if;
-  insert into public.spend_items (family_id, name, icon, price, unit_label, max_qty)
+  insert into public.spend_items (family_id, name, icon, price, unit_label, max_qty, created_by)
   values (prof.family_id, left(trim(p_name), 80),
           left(coalesce(nullif(trim(coalesce(p_icon, '')), ''), '🎁'), 16),
           p_price,
           left(coalesce(nullif(trim(coalesce(p_unit_label, '')), ''), 'each'), 30),
-          p_max_qty)
+          p_max_qty, prof.id)
   returning id into v_id;
   return jsonb_build_object('ok', true, 'id', v_id);
 end;
@@ -1405,11 +1464,20 @@ set search_path = public
 as $$
 declare
   prof public.profiles;
+  v_created_by uuid;
 begin
   prof := public.dada_require_parent();
   if (p_price is not null and (p_price < 1 or p_price > 1000000))
      or (p_max_qty is not null and (p_max_qty < 1 or p_max_qty > 1000)) then
     raise exception 'That price or max quantity does not look right.';
+  end if;
+  select created_by into v_created_by from public.spend_items
+    where id = p_id and family_id = prof.family_id;
+  if not found then
+    raise exception 'Treat not found.';
+  end if;
+  if prof.role <> 'parent' and (v_created_by is null or v_created_by <> prof.id) then
+    raise exception 'Only the grown-up who made that treat (or the family admin) can change or delete it — ask them, or add your own.';
   end if;
   update public.spend_items set
     name = coalesce(nullif(left(trim(coalesce(p_name, '')), 80), ''), name),
@@ -1435,8 +1503,17 @@ set search_path = public
 as $$
 declare
   prof public.profiles;
+  v_created_by uuid;
 begin
   prof := public.dada_require_parent();
+  select created_by into v_created_by from public.spend_items
+    where id = p_id and family_id = prof.family_id;
+  if not found then
+    raise exception 'Treat not found.';
+  end if;
+  if prof.role <> 'parent' and (v_created_by is null or v_created_by <> prof.id) then
+    raise exception 'Only the grown-up who made that treat (or the family admin) can change or delete it — ask them, or add your own.';
+  end if;
   delete from public.spend_items
     where id = p_id and family_id = prof.family_id;
   if not found then
@@ -1446,6 +1523,7 @@ begin
 end;
 $$;
 
+-- Vault max is ADMIN-ONLY: co-parents see it read-only.
 create or replace function public.dada_set_vault_cap(p_new_cap int)
 returns jsonb
 language plpgsql
@@ -1459,7 +1537,7 @@ declare
   v_out bigint;
   v_new_vault int;
 begin
-  prof := public.dada_require_parent();
+  prof := public.dada_require_admin();
   perform public.dada_family_lock(prof.family_id);
   if p_new_cap is null or p_new_cap < 1 or p_new_cap > 100000000 then
     raise exception 'The vault max needs to be at least 1 DB.';
@@ -1484,6 +1562,7 @@ begin
 end;
 $$;
 
+-- Reset Bucks & history is ADMIN-ONLY (it wipes the whole economy).
 create or replace function public.dada_reset_economy()
 returns jsonb
 language plpgsql
@@ -1495,7 +1574,7 @@ declare
   prof public.profiles;
   fs public.family_state;
 begin
-  prof := public.dada_require_parent();
+  prof := public.dada_require_admin();
   perform public.dada_family_lock(prof.family_id);
   select * into fs from public.family_state
     where family_id = prof.family_id for update;
