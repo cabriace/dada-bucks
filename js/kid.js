@@ -425,7 +425,7 @@
       '</div>' +
       strikesCard(s) +
       '<button class="card" id="go-savings" style="margin-top:16px; width:100%; text-align:left; cursor:pointer; font:inherit; color:inherit;">' +
-        '<div class="label">🐷 My Savings — tap to visit!</div>' +
+        '<div class="label">Savings</div>' +
         '<div style="display:flex; justify-content:space-between; align-items:baseline; margin-top:4px;">' +
           '<span class="big-number" style="font-size:36px;">' + s.savings + ' DB</span>' +
           '<span class="label" style="color:#16a34a;">+' + s.savingsRate + ' DB every day 🌱</span>' +
@@ -532,9 +532,7 @@
         '<p class="muted" style="margin:8px 0 0;">Spend Bucks: <strong style="color:#1A1A2E;">' + s.childBalance + ' DB</strong></p>' +
       '</div>' +
       '<div class="card card-mint" style="margin-top:16px;">' +
-        '<div class="card-title">How growing works 🌱</div>' +
-        '<p class="muted" style="margin:8px 0 0;">Every <strong style="color:#1A1A2E;">100 Bucks</strong> you keep in savings earns you ' +
-        '<strong style="color:#1A1A2E;">1 extra Buck every day</strong> — all by itself! The extra Bucks land in your savings too, so it grows faster and faster. That’s called <strong style="color:#1A1A2E;">interest</strong>.</p>' +
+        '<div class="card-title">Savings grow: +1/day per 100</div>' +
         '<div style="display:flex; justify-content:space-between; align-items:baseline; margin-top:14px;">' +
           '<span class="label">You earn now</span>' +
           '<span class="big-number" style="font-size:30px; color:#16a34a;">+' + s.savingsRate + ' DB / day</span>' +
@@ -615,7 +613,7 @@
     }).join('');
 
     viewEl.innerHTML =
-      '<h2 class="section-title" style="color:#fff; margin-bottom:6px;">The Shop 🛒</h2>' +
+      '<h2 class="section-title" style="color:#fff; margin-bottom:6px;">Shop</h2>' +
       pocketBannerHtml() +
       '<p class="white-text" style="font-weight:700; margin:0 0 16px;">You have <strong>' + s.childBalance + ' DB</strong>' +
       (multiPocket() ? ' in your <strong>' + esc(activePocketLabel()) + '</strong> pocket' : '') +
