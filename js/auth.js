@@ -716,7 +716,7 @@
         errorNote(errorText) +
         '<button class="btn btn-primary btn-big" id="fs-submit" style="margin-top:8px;">Finish setup</button>' +
       '</div>' +
-      '<p style="text-align:center; margin-top:16px;"><button class="btn btn-small" id="fs-signout">Sign out</button></p>'
+      '<p style="text-align:center; margin-top:20px;"><button class="btn" id="fs-signout">Sign out</button></p>'
     );
 
     var role = 'parent';
