@@ -350,12 +350,15 @@
   function renderLearning() {
     viewEl.innerHTML =
       '<div class="card card-yellow" style="text-align:center; padding:36px 20px;">' +
-        '<div style="font-size:56px;">🎓</div>' +
-        '<div class="card-title">Learning is coming to Dada Bucks!</div>' +
+        '<img src="icons/buck.jpg?v=20261212c" alt="Buck the piggy-bank mascot" ' +
+          'style="width:120px; height:120px; object-fit:cover; border-radius:24px; ' +
+          'border:3px solid #1A1A2E; box-shadow:0 4px 0 #1A1A2E;">' +
+        '<div class="card-title" style="margin-top:12px;">🎓 Buck Education</div>' +
         '<p class="muted">🚧 Under Construction 🚧</p>' +
+        '<p style="margin:0;">Learning is coming to Dada Bucks — Buck is getting the lessons ready!</p>' +
       '</div>' +
       '<div class="card" style="margin-top:16px;">' +
-        '<p style="margin:0 0 10px;">Short, fun lessons for kids, starring <strong>Buck</strong> 🐷 — ' +
+        '<p style="margin:0 0 10px;">Buck Education is short, fun lessons for kids (Buck\'s Knowledge Vault), starring <strong>Buck</strong> the piggy-bank mascot 🐷 — ' +
         'needs vs wants, first things first, saving for a goal, how interest grows, ' +
         'earning takes work, budgeting, smart shopping, and giving.</p>' +
         '<p style="margin:0 0 10px;">Each lesson ends with a few quick questions. ' +
