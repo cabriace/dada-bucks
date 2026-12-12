@@ -27,10 +27,10 @@
   'use strict';
 
   var TABS = [
-    { id: 'balance', label: '💰 My Bucks' },
-    { id: 'shop', label: '🛒 Shop' },
-    { id: 'savings', label: '🐷 Savings' },
-    { id: 'me', label: '😀 Me' }
+    { id: 'balance', icon: '💰', label: 'My Bucks' },
+    { id: 'shop', icon: '🛒', label: 'Shop' },
+    { id: 'savings', icon: '🐷', label: 'Savings' },
+    { id: 'me', icon: '😀', label: 'Me' }
   ];
   var activeTab = 'balance';
   var cart = {}; // { itemId: qty } — in-memory only until checkout
@@ -391,9 +391,11 @@
       if (!link) {
         link = document.createElement('a');
         link.id = 'grownup-view-link';
-        link.className = 'btn btn-small';
+        link.className = 'btn btn-small header-link';
         link.href = 'parent.html';
-        link.textContent = '🧑 Grown-up view';
+        link.textContent = '🧑 Grown-up';
+        link.setAttribute('aria-label', 'Grown-up view');
+        link.title = 'Grown-up view';
         anchor.parentNode.insertBefore(link, anchor);
       }
     } else if (link) {
@@ -554,7 +556,10 @@
   /* ------------------------------------------------------------ tab shell */
   function renderTabs() {
     tabsEl.innerHTML = TABS.map(function (t) {
-      return '<button class="tab' + (activeTab === t.id ? ' active' : '') + '" data-tab="' + t.id + '">' + t.label + '</button>';
+      return '<button class="tab' + (activeTab === t.id ? ' active' : '') + '" data-tab="' + t.id + '"' +
+        (activeTab === t.id ? ' aria-current="page"' : '') + ' aria-label="' + t.label + '">' +
+        '<span class="tab-icon" aria-hidden="true">' + t.icon + '</span>' +
+        '<span class="tab-label">' + t.label + '</span></button>';
     }).join('');
     tabsEl.querySelectorAll('[data-tab]').forEach(function (btn) {
       btn.addEventListener('click', function () {
