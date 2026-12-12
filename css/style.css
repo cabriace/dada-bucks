@@ -39,6 +39,11 @@ input, select { font-family: inherit; }
   margin: 0 auto;
   padding: 16px 16px 48px;
 }
+/* App views carry the fixed bottom tab bar: keep the last card (and the
+   bottom Sign out button) clear of it, home indicator included. */
+.app-shell .wrap {
+  padding-bottom: calc(118px + env(safe-area-inset-bottom, 0px));
+}
 
 /* ---------------------------------------------------------------- header */
 .topbar {
@@ -54,12 +59,22 @@ input, select { font-family: inherit; }
   margin: 0 auto;
   padding: 10px 16px;
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
+}
+.topbar-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 .logo-chip {
   display: inline-block;
+  flex-shrink: 0;
+  white-space: nowrap;
   background: #FFD200;
   border: 3px solid #1A1A2E;
   border-radius: 14px;
@@ -73,10 +88,15 @@ input, select { font-family: inherit; }
 .topbar-tag {
   color: #fff;
   font-weight: 800;
-  font-size: 14px;
+  font-size: 13px;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
+.header-link { white-space: nowrap; flex-shrink: 0; }
 
 /* ----------------------------------------------------------------- cards */
 .card {
@@ -171,6 +191,16 @@ input, select { font-family: inherit; }
 .btn-big     { padding: 18px 28px; font-size: 19px; border-radius: 18px; width: 100%; }
 .btn-small   { padding: 7px 14px; font-size: 12px; box-shadow: 0 4px 0 #1A1A2E; }
 .btn-small:active { transform: translateY(2px); box-shadow: 0 2px 0 #1A1A2E; }
+.btn-icon {
+  width: 38px; height: 38px;
+  padding: 0;
+  flex-shrink: 0;
+  font-size: 19px;
+  line-height: 1;
+  border-radius: 12px;
+  box-shadow: 0 3px 0 #1A1A2E;
+}
+.btn-icon:active { transform: translateY(2px); box-shadow: 0 1px 0 #1A1A2E; }
 
 /* round + / − steppers on task & shop cards */
 .stepper-btn {
@@ -194,7 +224,21 @@ input, select { font-family: inherit; }
 .stepper-btn:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
 .stepper-btn.minus { background: #fff; width: 42px; height: 42px; font-size: 22px; box-shadow: 0 4px 0 #1A1A2E; }
 
-/* ------------------------------------------------------------------ tabs */
+/* In-flow pill choices (sign-up role picker, avatar picker). Base
+   .tab is the pill; the bottom bar below overrides it in .tabbar. */
+.tab {
+  padding: 10px 18px;
+  font-weight: 800;
+  font-size: 13px;
+  color: #1A1A2E;
+  background: #fff;
+  border: 3px solid #1A1A2E;
+  border-radius: 14px;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.tab.active { background: #FFD200; box-shadow: 0 4px 0 #1A1A2E; }
 .tabs {
   display: flex;
   flex-wrap: wrap;
@@ -202,7 +246,7 @@ input, select { font-family: inherit; }
   justify-content: center;
   margin: 18px 0 22px;
 }
-.tab {
+.tabs .tab {
   position: relative;
   padding: 10px 18px;
   font-weight: 800;
@@ -218,12 +262,69 @@ input, select { font-family: inherit; }
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
-.tab:hover { transform: translateY(-2px); }
-.tab.active { background: #FFD200; box-shadow: 0 4px 0 #1A1A2E; }
-.tab .badge {
+.tabs .tab:hover { transform: translateY(-2px); }
+.tabs .tab.active { background: #FFD200; box-shadow: 0 4px 0 #1A1A2E; }
+
+/* ------------------------------------------------------- bottom tab bar */
+/* Mobile-app style: fixed to the bottom, always reachable (like the
+   Clash Royale / Spotify / Instagram bars), in Dada Bucks V3 dress.
+   Desktop keeps the same bar, centered at the app-shell width. */
+.tabbar {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 0;
+  z-index: 50;
+  width: min(880px, 100%);
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  background: #fff;
+  border-top: 3px solid #1A1A2E;
+  box-shadow: 0 -4px 0 rgba(26, 26, 46, 0.18);
+  padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+}
+.tabbar .tab {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  min-height: 56px;
+  padding: 6px 2px;
+  font-weight: 800;
+  color: #6B6B8C;
+  background: transparent;
+  border: 3px solid transparent;
+  border-radius: 16px;
+  cursor: pointer;
+  transition: transform 0.15s ease, background 0.15s ease;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.tab-icon { font-size: 23px; line-height: 1.15; }
+.tab-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.kid-tabbar .tab-label { font-size: 12px; text-transform: none; letter-spacing: 0; }
+.tabbar .tab:hover { transform: translateY(-2px); }
+.tabbar .tab:active { transform: translateY(1px); }
+.tabbar .tab.active {
+  background: #FFD200;
+  color: #1A1A2E;
+  border-color: #1A1A2E;
+  box-shadow: 0 3px 0 #1A1A2E;
+}
+.tabbar .tab.active .tab-icon { transform: scale(1.12); }
+.tabbar .tab .badge {
   position: absolute;
-  top: -10px; right: -10px;
-  min-width: 26px; height: 26px;
+  top: 1px; right: max(6px, calc(50% - 34px));
+  min-width: 24px; height: 24px;
   padding: 0 6px;
   background: #FF6A3D;
   color: #fff;
@@ -233,7 +334,6 @@ input, select { font-family: inherit; }
   border-radius: 999px;
   display: flex; align-items: center; justify-content: center;
 }
-.kid-tabs .tab { font-size: 16px; padding: 12px 20px; text-transform: none; letter-spacing: 0; }
 
 /* ------------------------------------------------------------ stamp badge */
 .stamp {
@@ -616,6 +716,8 @@ input, select { font-family: inherit; }
   text-align: center;
 }
 
+.app-shell .toast { bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+
 /* scrollbars */
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: rgba(255, 255, 255, 0.2); border-radius: 3px; }
@@ -639,7 +741,12 @@ input, select { font-family: inherit; }
 .family-switcher-name {
   font-size: 18px;
   font-weight: 900;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
+.family-switcher-row .input { min-width: 0; }
 
 /* Kid pockets: side by side, wrapping on small screens. Chunky navy
    borders + hard shadows like the rest of V3; selected pocket is
@@ -792,4 +899,15 @@ input, select { font-family: inherit; }
 @media (prefers-reduced-motion: reduce) {
   .decision-card, .decision-approved .decision-emoji { animation: none; }
   .decision-burst { display: none; }
+}
+
+/* ------------------------------------------------------ small phones */
+@media (max-width: 480px) {
+  .topbar-inner { padding: 8px 12px; gap: 8px; }
+  .logo-chip { font-size: 16px; padding: 3px 10px; border-radius: 11px; }
+  .topbar-tag { font-size: 11px; letter-spacing: 0.02em; }
+  .header-link { padding: 6px 9px; font-size: 11px; }
+  .btn-icon { width: 34px; height: 34px; font-size: 17px; }
+  .wrap { padding-left: 12px; padding-right: 12px; }
+  .family-switcher-name { font-size: 16px; }
 }
