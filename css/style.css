@@ -277,8 +277,8 @@ input, select { font-family: inherit; }
   z-index: 50;
   width: min(880px, 100%);
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
   background: #fff;
   border-top: 3px solid #1A1A2E;
   box-shadow: 0 -4px 0 rgba(26, 26, 46, 0.18);
@@ -303,15 +303,15 @@ input, select { font-family: inherit; }
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
-.tab-icon { font-size: 23px; line-height: 1.15; }
+.tab-icon { font-size: 21px; line-height: 1.15; }
 .tab-label {
-  font-size: 11px;
+  font-size: 10px;
   text-transform: uppercase;
   letter-spacing: 0.03em;
   line-height: 1.1;
   white-space: nowrap;
 }
-.kid-tabbar .tab-label { font-size: 12px; text-transform: none; letter-spacing: 0; }
+.kid-tabbar .tab-label { font-size: 11px; text-transform: none; letter-spacing: 0; }
 .tabbar .tab:hover { transform: translateY(-2px); }
 .tabbar .tab:active { transform: translateY(1px); }
 .tabbar .tab.active {
