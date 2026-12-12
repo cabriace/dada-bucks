@@ -30,6 +30,7 @@
     { id: 'balance', icon: '💰', label: 'My Bucks' },
     { id: 'shop', icon: '🛒', label: 'Shop' },
     { id: 'savings', icon: '🐷', label: 'Savings' },
+    { id: 'learning', icon: '🎓', label: 'Learning' },
     { id: 'me', icon: '😀', label: 'Me' }
   ];
   var activeTab = 'balance';
@@ -580,7 +581,26 @@
     if (activeTab === 'balance') renderBalance(S);
     else if (activeTab === 'shop') renderShop(S);
     else if (activeTab === 'savings') renderSavings(S);
+    else if (activeTab === 'learning') renderLearning(S);
     else renderMe(S);
+  }
+
+  /* ---------------------------------------------------------- LEARNING */
+  // Placeholder (Dec 12): tab is live, lessons are not built yet.
+  function renderLearning(s) {
+    viewEl.innerHTML =
+      '<div class="card card-yellow" style="text-align:center; padding:36px 20px;">' +
+        '<div style="font-size:64px;">🎓</div>' +
+        '<div class="card-title">Buck\'s Knowledge Vault is coming!</div>' +
+        '<p class="muted">🚧 Under Construction 🚧</p>' +
+      '</div>' +
+      '<div class="card card-mint" style="margin-top:16px; text-align:center;">' +
+        '<p style="margin:0 0 10px;">Soon you can watch short, fun lessons with <strong>Buck</strong> 🐷 ' +
+        'about needs vs wants, saving up, and earning Bucks.</p>' +
+        '<p style="margin:0;">Answer the questions at the end and <strong>earn Bucks for learning!</strong> 🪙</p>' +
+        '<button class="btn" disabled style="margin-top:16px;">Coming soon!</button>' +
+        '<p class="muted" style="margin:12px 0 0;">Check back soon!</p>' +
+      '</div>';
   }
 
   /* ----------------------------------------------------------- MY BUCKS */
