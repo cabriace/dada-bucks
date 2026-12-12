@@ -27,10 +27,10 @@
   'use strict';
 
   var TABS = [
-    { id: 'home', label: 'Home' },
-    { id: 'earn', label: 'Earn' },
-    { id: 'requests', label: 'Requests' },
-    { id: 'settings', label: 'Settings' }
+    { id: 'home', icon: '🏠', label: 'Home' },
+    { id: 'earn', icon: '⭐', label: 'Earn' },
+    { id: 'requests', icon: '🙋', label: 'Requests' },
+    { id: 'settings', icon: '⚙️', label: 'Settings' }
   ];
   var activeTab = 'home';
 
@@ -100,9 +100,11 @@
       if (!link) {
         link = document.createElement('a');
         link.id = 'kid-view-link';
-        link.className = 'btn btn-small';
+        link.className = 'btn btn-small header-link';
         link.href = 'kid.html';
-        link.textContent = '🧒 Kid view';
+        link.textContent = '🧒 Kid';
+        link.setAttribute('aria-label', 'Kid view');
+        link.title = 'Kid view';
         anchor.parentNode.insertBefore(link, anchor);
       }
     } else if (link) {
@@ -315,8 +317,10 @@
       var badge = '';
       if (t.id === 'requests' && PENDING.length) badge = '<span class="badge">' + PENDING.length + '</span>';
       if (t.id === 'settings' && LINKS.length) badge = '<span class="badge">' + LINKS.length + '</span>';
-      return '<button class="tab' + (activeTab === t.id ? ' active' : '') + '" data-tab="' + t.id + '">' +
-        t.label + badge + '</button>';
+      return '<button class="tab' + (activeTab === t.id ? ' active' : '') + '" data-tab="' + t.id + '"' +
+        (activeTab === t.id ? ' aria-current="page"' : '') + ' aria-label="' + t.label + '">' +
+        '<span class="tab-icon" aria-hidden="true">' + t.icon + '</span>' +
+        '<span class="tab-label">' + t.label + '</span>' + badge + '</button>';
     }).join('');
     tabsEl.querySelectorAll('[data-tab]').forEach(function (btn) {
       btn.addEventListener('click', function () {
