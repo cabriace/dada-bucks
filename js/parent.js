@@ -30,6 +30,7 @@
     { id: 'home', icon: '🏠', label: 'Home' },
     { id: 'earn', icon: '⭐', label: 'Earn' },
     { id: 'requests', icon: '🙋', label: 'Requests' },
+    { id: 'learning', icon: '🎓', label: 'Learning' },
     { id: 'settings', icon: '⚙️', label: 'Settings' }
   ];
   var activeTab = 'home';
@@ -340,7 +341,29 @@
     if (activeTab === 'home') renderHome();
     else if (activeTab === 'earn') renderEarn();
     else if (activeTab === 'requests') renderRequests();
+    else if (activeTab === 'learning') renderLearning();
     else renderSettings();
+  }
+
+  /* ---------------------------------------------------------- LEARNING */
+  // Placeholder (Dec 12): tab is live, lessons are not built yet.
+  function renderLearning() {
+    viewEl.innerHTML =
+      '<div class="card card-yellow" style="text-align:center; padding:36px 20px;">' +
+        '<div style="font-size:56px;">🎓</div>' +
+        '<div class="card-title">Learning is coming to Dada Bucks!</div>' +
+        '<p class="muted">🚧 Under Construction 🚧</p>' +
+      '</div>' +
+      '<div class="card" style="margin-top:16px;">' +
+        '<p style="margin:0 0 10px;">Short, fun lessons for kids, starring <strong>Buck</strong> 🐷 — ' +
+        'needs vs wants, first things first, saving for a goal, how interest grows, ' +
+        'earning takes work, budgeting, smart shopping, and giving.</p>' +
+        '<p style="margin:0 0 10px;">Each lesson ends with a few quick questions. ' +
+        'Finishing one is planned to earn <strong>20 DB</strong> automatically, ' +
+        'with badges and seasons to collect along the way. 🏆</p>' +
+        '<p class="muted" style="margin:0;">We are building it out now — check back soon!</p>' +
+        '<button class="btn" disabled style="margin-top:16px;">Coming soon</button>' +
+      '</div>';
   }
 
   function noChildYet() {
