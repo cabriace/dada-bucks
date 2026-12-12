@@ -272,6 +272,18 @@ transfers between pockets are a possible later addition, not v1.
 | `parent.html` | Grown-ups    | **Home** (vault + child stash + savings, today's earnings, strikes, pending requests, link-request banner) · **Earn** (task tracker with + / −) · **Requests** (approve / deny spends from any child) · **Settings** (native-style hub: profile header card, then grouped icon rows with chevrons — General: Account Details (name/picture/phone/email), Security (password, danger zone at the bottom: reset Bucks & history — admin only, password + type RESET — then delete account), Family (linking code + rotate, link requests with count badge, members + remove); Family & Bucks: Vault & Rules, Tasks & Payouts, Edit Treats, Transaction History — recent 5 with expand/collapse to the latest 50; Reset group at the very bottom: reset today's strikes (asks "are you sure?" first). Rows tap through to sub-pages with a ‹ Settings back button; tapping the Settings tab returns to the hub). Header shows the **active family** (switcher select when in 2+ grown-up families, post-migration) and a **Managing** dropdown picks which child of that family you're looking at (children of a family share its linking code). Settings → Family also holds My families (switch/rename/create/join). |
 | `kid.html`    | Kids only    | **💰 My Bucks** (giant balance + a savings card that taps through to…) · **🛒 Shop** (build a treat request) · **🐷 Savings** (savings balance, how interest grows, Deposit/Withdraw buttons, then 🏆 Savings Achievements — the 100→+1/day ladder with reached tiers checked/crossed off as Completed) · **😀 Me** (hub: balance/savings header card, then My Profile / My Account / My History rows tapping through to sub-pages with a ‹ Me back button; history is recent 5 with expand/collapse; post-migration multi-pocket kids also get pocket cards on My Bucks + My Pockets in Me for labels/joining another family) |
 
+Both app pages use a **fixed bottom tab bar** (mobile-app style,
+Dec 12): icon + label tabs pinned to the bottom with safe-area
+padding for the iPhone home indicator — parent 🏠 Home · ⭐ Earn ·
+🙋 Requests (badge = pending spend requests) · ⚙️ Settings (badge =
+pending link requests); kid 💰 My Bucks · 🛒 Shop · 🐷 Savings ·
+😀 Me. The active tab is yellow; content gets bottom padding so
+nothing (including the bottom Sign out button) hides behind the
+bar, and the decision pop-up renders above it. On desktop the bar
+stays bottom-centered at the 880px app-shell width. The header is
+compact — logo, truncated name, icon-only ↻ refresh — so it never
+wraps on phone widths.
+
 Both app pages require a signed-in session of the right role and bounce
 everyone else back to `index.html`. `kid.html` deliberately contains **no**
 parent controls, settings or strike controls — a child holding that link
@@ -319,7 +331,7 @@ cannot reach grown-up functions.
   pocket labels land on the other device without a reload — events
   are debounced into one refetch that preserves the open tab/sub-page,
   unsaved typing and scroll position. Refetch on window focus /
-  tab-visible and a header **↻ Refresh** button (home-screen apps have
+  tab-visible and a header icon-only **↻** refresh button (home-screen apps have
   no reload button) are the fallbacks. Strikes/vault/catalog/history
   tables joined the realtime publication in
   `supabase/repair-2026-12-11-leave-family-realtime.sql` — paste it
