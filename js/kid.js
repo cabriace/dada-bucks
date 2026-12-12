@@ -590,12 +590,15 @@
   function renderLearning(s) {
     viewEl.innerHTML =
       '<div class="card card-yellow" style="text-align:center; padding:36px 20px;">' +
-        '<div style="font-size:64px;">🎓</div>' +
-        '<div class="card-title">Buck\'s Knowledge Vault is coming!</div>' +
+        '<img src="icons/buck.jpg?v=20261212c" alt="Buck the piggy-bank mascot" ' +
+          'style="width:150px; height:150px; object-fit:cover; border-radius:24px; ' +
+          'border:3px solid #1A1A2E; box-shadow:0 4px 0 #1A1A2E;">' +
+        '<div class="card-title" style="margin-top:12px;">🎓 Buck Education</div>' +
         '<p class="muted">🚧 Under Construction 🚧</p>' +
+        '<p style="margin:0;"><strong>Buck is getting your lessons ready!</strong> 🐷</p>' +
       '</div>' +
       '<div class="card card-mint" style="margin-top:16px; text-align:center;">' +
-        '<p style="margin:0 0 10px;">Soon you can watch short, fun lessons with <strong>Buck</strong> 🐷 ' +
+        '<p style="margin:0 0 10px;">Soon you can watch short, fun lessons in Buck\'s Knowledge Vault with <strong>Buck</strong> 🐷 ' +
         'about needs vs wants, saving up, and earning Bucks.</p>' +
         '<p style="margin:0;">Answer the questions at the end and <strong>earn Bucks for learning!</strong> 🪙</p>' +
         '<button class="btn" disabled style="margin-top:16px;">Coming soon!</button>' +
