@@ -275,9 +275,9 @@ transfers between pockets are a possible later addition, not v1.
 Both app pages use a **fixed bottom tab bar** (mobile-app style,
 Dec 12): icon + label tabs pinned to the bottom with safe-area
 padding for the iPhone home indicator — parent 🏠 Home · ⭐ Earn ·
-🙋 Requests (badge = pending spend requests) · 🎓 Learning
-(placeholder — "Under Construction" summary of Buck's Knowledge
-Vault, lessons not built yet) · ⚙️ Settings (badge = pending link
+🙋 Requests (badge = pending spend requests) · 🎓 Learning (placeholder — **Buck Education** "Under
+Construction" page with Buck the piggy-bank mascot; lessons not
+built yet) · ⚙️ Settings (badge = pending link
 requests); kid 💰 My Bucks · 🛒 Shop · 🐷 Savings · 🎓 Learning
 (same placeholder, kid copy) · 😀 Me. The active tab is yellow; content gets bottom padding so
 nothing (including the bottom Sign out button) hides behind the
