@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://kswbnliwvyhojtadrcxq.supabase.co wss://kswbnliwvyhojtadrcxq.supabase.co; object-src 'none'; manifest-src 'self'; base-uri 'self'; form-action 'self'">
   <title>Dada Bucks — Kids</title>
   <link rel="manifest" href="manifest.webmanifest">
@@ -13,9 +13,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Dada Bucks">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <link rel="stylesheet" href="css/style.css?v=20261211c">
+  <link rel="stylesheet" href="css/style.css?v=20261212a">
 </head>
-<body>
+<body class="app-shell">
   <!-- CHILD VIEW — requires a signed-in, parent-confirmed child
        (js/kid.js bounces anyone else to index.html, where a pending
        child sees the waiting screen). 4 sections only:
@@ -27,23 +27,25 @@
   <header class="topbar">
     <div class="topbar-inner">
       <a class="logo-chip" href="index.html">Dada Bucks</a>
-      <div style="display:flex; align-items:center; gap:10px;">
+      <div class="topbar-actions">
         <span class="topbar-tag" id="whoami">Kids</span>
-        <button class="btn btn-small" id="refresh-btn" aria-label="Refresh" title="Refresh">↻ Refresh</button>
+        <button class="btn btn-icon" id="refresh-btn" aria-label="Refresh" title="Refresh">↻</button>
       </div>
     </div>
   </header>
 
   <main class="wrap">
-    <nav class="tabs kid-tabs" id="tabs" aria-label="Kid sections"></nav>
     <section id="view"></section>
   </main>
+
+  <!-- Fixed bottom tab bar (mobile-app style): always reachable. -->
+  <nav class="tabbar kid-tabbar" id="tabs" aria-label="Kid sections"></nav>
 
   <div id="toast-root"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js" integrity="sha384-52qrr4g2otI6DO3GY9aVkrMvpcIQmZsUFXzMF3SqV/x7cWDxfdXmNBaNj1lio1MV" crossorigin="anonymous"></script>
-  <script src="js/config.js?v=20261211c"></script>
-  <script src="js/store.js?v=20261211c"></script>
-  <script src="js/kid.js?v=20261211c"></script>
+  <script src="js/config.js?v=20261212a"></script>
+  <script src="js/store.js?v=20261212a"></script>
+  <script src="js/kid.js?v=20261212a"></script>
 </body>
 </html>
