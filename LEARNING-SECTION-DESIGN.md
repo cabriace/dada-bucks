@@ -1,4 +1,9 @@
-# Learning section — future direction (recorded 2026-12-10 late, NOT built)
+# Learning section — future direction (recorded 2026-12-10 late)
+
+> **Dec 12, 2026:** 🎓 Learning tab placeholder is LIVE in both views
+> (kid: between Savings and Me; parent: between Requests and
+> Settings) with an "Under Construction" summary card. Lessons,
+> videos, questions, payouts and badges are NOT built yet.
 
 ## Cesar's idea
 A **learning section** in Dada Bucks where kids learn financial
