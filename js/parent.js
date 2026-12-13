@@ -350,7 +350,7 @@
   function renderLearning() {
     viewEl.innerHTML =
       '<div class="card card-yellow" style="text-align:center; padding:36px 20px;">' +
-        '<img src="icons/buck.jpg?v=20261212c" alt="Buck the piggy-bank mascot" ' +
+        '<img src="icons/buck.jpg?v=20261213a" alt="Buck the piggy-bank mascot" ' +
           'style="width:120px; height:120px; object-fit:cover; border-radius:24px; ' +
           'border:3px solid #1A1A2E; box-shadow:0 4px 0 #1A1A2E;">' +
         '<div class="card-title" style="margin-top:12px;">🎓 Buck Education</div>' +
@@ -423,6 +423,10 @@
           '<div class="label">' + esc(S.child.avatar) + ' ' + esc(S.child.name) + '’s Bucks</div>' +
           '<div class="big-number" style="font-size:56px;">' + S.childBalance + ' <span style="font-size:22px;">DB</span></div>' +
           '<p class="muted" style="margin:8px 0 0;">Earned today: <strong style="color:#1A1A2E;">' + S.day.earnedToday + ' DB</strong></p>' +
+          (S.paydayReady
+            ? '<p class="muted" style="margin:4px 0 0;">💸 Pending payday: <strong style="color:#1A1A2E;">' +
+              S.day.pending + ' DB</strong> — pays at 9 PM</p>'
+            : '<p class="muted" style="margin:4px 0 0;">💸 9 PM Payday needs the small database update (see Earn tab).</p>') +
           '<p class="muted" style="margin:4px 0 0;">🐷 Savings: <strong style="color:#1A1A2E;">' + S.savings + ' DB</strong>' +
             (S.savingsRate > 0 ? ' — growing +' + S.savingsRate + ' DB/day' : '') + '</p>' +
         '</div>' +
@@ -435,8 +439,8 @@
             '<span class="muted">' + S.day.strikes + ' of ' + Store.MAX_STRIKES + '</span>' +
           '</div>' +
           (S.day.forfeited
-            ? '<p style="font-weight:800; color:#dc2626; margin:12px 0 0;">Strike 3 — today’s earnings were forfeited and earning is paused. Reset strikes to start fresh.</p>'
-            : '<p class="muted" style="margin:12px 0 0;">Careful: strike 3 forfeits ALL of today’s earnings.</p>') +
+            ? '<p style="font-weight:800; color:#dc2626; margin:12px 0 0;">Strike 3 — today’s pending payday was forfeited and earning is paused. Reset strikes to start fresh (forfeited Bucks stay in the vault).</p>'
+            : '<p class="muted" style="margin:12px 0 0;">Careful: strike 3 forfeits today’s pending payday.</p>') +
           '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:14px;">' +
             '<button class="btn btn-coral" id="btn-strike" ' + (S.day.strikes >= Store.MAX_STRIKES ? 'disabled' : '') + '>Add a strike</button>' +
             '<button class="btn" id="btn-strike-reset">Reset strikes</button>' +
@@ -500,16 +504,56 @@
       '</div>';
     }).join('');
 
+    var paydayCard = S.paydayReady
+      ? '<div class="card card-yellow" style="margin-bottom:16px;">' +
+          '<div class="label">💸 Pending payday — ' + esc(S.child.name) + '</div>' +
+          '<div class="big-number" style="font-size:40px;">' + S.day.pending + ' <span style="font-size:20px;">DB</span></div>' +
+          '<p class="muted" style="margin:4px 0 0;">Earned today: ' + S.day.earnedToday +
+          ' DB. Pending Bucks land in ' + esc(S.child.name) + '’s balance at <strong>9 PM</strong> as one Payday transaction.</p>' +
+        '</div>'
+      : '<div class="card card-pink" style="margin-bottom:16px;"><strong>💸 9 PM Payday is almost ready</strong>' +
+        '<p class="muted" style="margin:6px 0 0;">' + esc(Store.PAYDAY_PENDING) + '</p></div>';
+    var giftCard =
+      '<div class="card card-mint" style="margin-top:16px;">' +
+        '<div class="label">🎁 Gift Bucks</div>' +
+        '<p class="muted" style="margin:6px 0 12px;">Send ' + esc(S.child.name) +
+        ' Bucks right now — birthday, cash Bucks, just because. Comes out of the vault (' +
+        S.vault + ' DB) and lands in their balance instantly.</p>' +
+        '<div style="display:flex; gap:10px; flex-wrap:wrap; align-items:end;">' +
+          '<label style="flex:0 1 130px;">Amount (DB)' +
+            '<input id="gift-amount" type="number" inputmode="numeric" min="1" max="100000" step="1" placeholder="20" style="width:100%;"></label>' +
+          '<label style="flex:1 1 180px;">Note (optional)' +
+            '<input id="gift-note" type="text" maxlength="80" placeholder="Gift 🎁" style="width:100%;"></label>' +
+          '<button class="btn btn-primary" id="btn-gift">Send gift 🎁</button>' +
+        '</div>' +
+      '</div>';
+
     viewEl.innerHTML =
       '<h2 class="section-title" style="color:#fff; margin-bottom:6px;">Earn 🌟</h2>' +
-      '<p class="white-text" style="font-weight:700; margin:0 0 16px;">Tap + when ' + esc(S.child.name) + ' finishes a job. Bucks come out of the vault.</p>' +
+      '<p class="white-text" style="font-weight:700; margin:0 0 16px;">Tap + when ' + esc(S.child.name) + ' finishes a job. Bucks wait as pending, then pay at 9 PM.</p>' +
+      paydayCard +
       (paused ? '<div class="card card-pink" style="margin-bottom:16px;"><strong>⏸️ Earning is paused</strong> — 3 strikes today. Reset strikes on the Home tab to start again.</div>' : '') +
-      '<div class="stack">' + cards + '</div>';
+      '<div class="stack">' + cards + '</div>' + giftCard;
+
+    document.getElementById('btn-gift').addEventListener('click', async function () {
+      var amount = Math.floor(Number(document.getElementById('gift-amount').value) || 0);
+      var note = document.getElementById('gift-note').value.trim();
+      if (!amount || amount <= 0) { toast('Pick a gift amount first.'); return; }
+      if (!confirm('Send ' + amount + ' DB to ' + S.child.name + ' right now' +
+          (note ? ' (“' + note + '”)' : '') + '? It comes out of the vault.')) return;
+      var r = await Store.giftBucks(currentChildId(), amount, note);
+      toast(r.ok ? '🎁 ' + amount + ' DB sent to ' + S.child.name + '!' : r.reason);
+      if (r.ok) {
+        document.getElementById('gift-amount').value = '';
+        document.getElementById('gift-note').value = '';
+      }
+      refresh();
+    });
 
     viewEl.querySelectorAll('[data-earn]').forEach(function (btn) {
       btn.addEventListener('click', async function () {
         var r = await Store.earn(currentChildId(), btn.getAttribute('data-earn'));
-        if (!r.ok) toast(r.reason); else toast('+' + r.payout + ' DB earned! 🎉');
+        if (!r.ok) toast(r.reason); else toast('+' + r.payout + ' DB pending — pays at 9 PM 💸');
         refresh();
       });
     });
