@@ -36,6 +36,7 @@
   var activeTab = 'balance';
   var cart = {}; // { itemId: qty } — in-memory only until checkout
   var saveAmt = 10; // stepper amount on the Savings tab
+  var waysExpanded = false; // Ways to earn: first 5, expandable
   var meAvatar = null; // avatar chosen in the Me-tab profile editor
   var txExpanded = false; // My history: recent 5, expandable
   var mePage = null; // Me hub: null = hub root, else sub-page id
@@ -225,6 +226,7 @@
       if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
       decisionShowing = false;
       showNextDecision();
+      if (typeof showNextGift === 'function') showNextGift();
     }
     function onKey(e) { if (e.key === 'Escape') dismiss(); }
     overlay.addEventListener('click', function (e) {
@@ -232,6 +234,87 @@
     });
     overlay.querySelector('.decision-dismiss')
       .addEventListener('click', dismiss);
+    document.addEventListener('keydown', onKey);
+    document.body.appendChild(overlay);
+    var btn = overlay.querySelector('.decision-dismiss');
+    if (btn && btn.focus) btn.focus();
+  }
+
+  /* ------------------------------------------------------ gift pop-up */
+  // A grown-up gift lands instantly; celebrate once per gift. Same
+  // no-false-pops rules: first check baselines silently, notified ids
+  // persist, a gift sent while the app was closed shows once on open.
+  var giftQueue = [];
+  var giftNotifiedMem = {};
+  function giftStorageKey() {
+    return 'dada-gifts-' + ((CTX && CTX.profile && CTX.profile.id) || 'kid');
+  }
+  async function checkGifts() {
+    if (!CTX || !CTX.profile || !Store.loadMyGifts) return;
+    var gifts;
+    try { gifts = await Store.loadMyGifts(); } catch (e) { return; }
+    var st = null;
+    try {
+      var raw = window.localStorage.getItem(giftStorageKey()) ||
+                window.sessionStorage.getItem(giftStorageKey());
+      if (raw) st = JSON.parse(raw);
+    } catch (e) {}
+    if (!st || typeof st !== 'object') {
+      st = { baselineAt: Date.now(), notified: {} };
+      gifts.forEach(function (g) { st.notified[g.id] = 1; giftNotifiedMem[g.id] = 1; });
+    } else {
+      st.notified = st.notified || {};
+      gifts.slice().reverse().forEach(function (g) {
+        if (st.notified[g.id] || giftNotifiedMem[g.id]) return;
+        st.notified[g.id] = 1; giftNotifiedMem[g.id] = 1;
+        if (g.ts > (st.baselineAt || 0)) giftQueue.push(g);
+      });
+    }
+    var ids = Object.keys(st.notified);
+    if (ids.length > 60) ids.slice(0, ids.length - 60)
+      .forEach(function (id) { delete st.notified[id]; });
+    try {
+      var out = JSON.stringify(st);
+      window.localStorage.setItem(giftStorageKey(), out);
+      window.sessionStorage.setItem(giftStorageKey(), out);
+    } catch (e) {}
+    showNextGift();
+  }
+  function showNextGift() {
+    if (decisionShowing || !giftQueue.length) return;
+    decisionShowing = true; // share the one-modal-at-a-time lock
+    var g = giftQueue.shift();
+    var pocketLabel = decisionPocketLabel(g.familyId);
+    var burst = '<div class="decision-burst" aria-hidden="true">' +
+      ['🎁', '⭐', '🪙', '🎉', '🌟', '🎁', '🪙', '⭐'].map(function (e, i) {
+        return '<span style="left:' + (6 + i * 12) + '%; animation-delay:' +
+          (i * 0.09) + 's;">' + e + '</span>';
+      }).join('') + '</div>';
+    var overlay = document.createElement('div');
+    overlay.className = 'decision-overlay';
+    overlay.innerHTML =
+      '<div class="decision-card decision-approved" role="dialog" aria-modal="true" ' +
+        'aria-live="polite" aria-labelledby="gift-title">' + burst +
+        '<div class="decision-emoji" aria-hidden="true">🎁</div>' +
+        '<h2 class="decision-title" id="gift-title">You got a gift!</h2>' +
+        (pocketLabel ? '<div class="pocket-banner" style="margin:10px 0 0;">🏠 ' +
+          esc(pocketLabel) + ' pocket</div>' : '') +
+        '<p class="decision-total">+' + g.amount + ' DB</p>' +
+        '<p class="decision-msg">' + esc(g.label) + '</p>' +
+        '<button class="btn btn-primary btn-big decision-dismiss" type="button">Yay! 🎉</button>' +
+      '</div>';
+    function dismiss() {
+      document.removeEventListener('keydown', onKey);
+      if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+      decisionShowing = false;
+      showNextDecision();
+      showNextGift();
+    }
+    function onKey(e) { if (e.key === 'Escape') dismiss(); }
+    overlay.addEventListener('click', function (e) {
+      if (e.target === overlay) dismiss();
+    });
+    overlay.querySelector('.decision-dismiss').addEventListener('click', dismiss);
     document.addEventListener('keydown', onKey);
     document.body.appendChild(overlay);
     var btn = overlay.querySelector('.decision-dismiss');
@@ -443,7 +526,7 @@
           '<span class="pocket-label">🏠 ' + esc(pk.label) + (pk.selected ? ' ✓' : '') + '</span>' +
           '<span class="pocket-balance">' + (pk.balance == null ? '…' : pk.balance) + ' DB</span>' +
           '<span class="pocket-meta">🐷 Savings ' + (pk.savings == null ? '…' : pk.savings) +
-            ' DB · Strikes today ' + (pk.strikes == null ? '…' : pk.strikes) + '/' + Store.MAX_STRIKES + '</span>' +
+            ' DB · 💸 Pending ' + (pk.pending == null ? '…' : pk.pending) + ' DB · Strikes ' + (pk.strikes == null ? '…' : pk.strikes) + '/' + Store.MAX_STRIKES + '</span>' +
         '</button>' +
         '<button class="pocket-edit" data-edit-pocket="' + pk.familyId +
           '" aria-label="Rename the ' + esc(pk.label) + ' pocket">✏️</button>' +
@@ -538,6 +621,7 @@
       // Decision pop-up check runs alongside the snapshot load; the
       // modal lives on <body>, so the re-render below can't wipe it.
       var decisionCheck = checkRequestDecisions().catch(function () {});
+      var giftCheck = checkGifts().catch(function () {});
       S = await Store.loadSnapshot(CTX.profile.id, CTX.activeFamilyId);
       if (subscribedKey !== pocketKey()) restartSubscription();
       var dirty = snapshotDirtyInputs();
@@ -546,6 +630,7 @@
       restoreDirtyInputs(dirty);
       if (scrollY) window.scrollTo(0, scrollY);
       await decisionCheck;
+      await giftCheck;
     } catch (e) {
       toast(e.message || 'Could not load — check your connection.');
     } finally {
@@ -590,7 +675,7 @@
   function renderLearning(s) {
     viewEl.innerHTML =
       '<div class="card card-yellow" style="text-align:center; padding:36px 20px;">' +
-        '<img src="icons/buck.jpg?v=20261212c" alt="Buck the piggy-bank mascot" ' +
+        '<img src="icons/buck.jpg?v=20261213a" alt="Buck the piggy-bank mascot" ' +
           'style="width:150px; height:150px; object-fit:cover; border-radius:24px; ' +
           'border:3px solid #1A1A2E; box-shadow:0 4px 0 #1A1A2E;">' +
         '<div class="card-title" style="margin-top:12px;">🎓 Buck Education</div>' +
@@ -604,6 +689,44 @@
         '<button class="btn" disabled style="margin-top:16px;">Coming soon!</button>' +
         '<p class="muted" style="margin:12px 0 0;">Check back soon!</p>' +
       '</div>';
+  }
+
+  /* ------------------------------------------------------ WAYS TO EARN */
+  // Read-only job list on My Bucks (no new tab): what she can do, what
+  // it pays, today's progress. A grown-up taps + on their Earn tab.
+  function waysToEarnHtml(s) {
+    if (!s.tasks.length) return '';
+    var rows = s.tasks.map(function (t) {
+      var count = s.progress.counts[t.id] || 0;
+      var done = count >= t.max;
+      var marks = '';
+      for (var i = 0; i < t.max; i++) marks += i < count ? '✅' : '⬜';
+      return '<div class="chip" style="' + (done ? 'background:#B8FFC9;' : '') + '">' +
+        '<span style="font-size:26px;" aria-hidden="true">' + esc(t.icon) + '</span>' +
+        '<div style="flex:1; min-width:0;"><strong>' + esc(t.name) + '</strong>' +
+          '<div class="task-meta">+' + t.payout + ' DB · up to ' + t.max + '/day · ' +
+          count + ' of ' + t.max + ' done</div>' +
+          '<div style="font-size:13px; letter-spacing:2px;" aria-hidden="true">' + marks + '</div>' +
+        '</div>' +
+        (done ? '<strong style="color:#15803d;">Done! 🎉</strong>'
+              : '<strong>+' + t.payout + ' DB</strong>') +
+      '</div>';
+    });
+    var recent = rows.slice(0, 5).join('');
+    var rest = rows.slice(5);
+    var html = '<div class="card" style="margin-top:16px;">' +
+      '<div class="label">⭐ Ways to earn</div>' +
+      '<p class="muted" style="margin:6px 0 12px;">Do a job, tell a grown-up, and Bucks wait for your <strong>9 PM payday</strong> 💸</p>' +
+      '<div class="stack" style="gap:10px;">' + recent + '</div>';
+    if (rest.length) {
+      html += '<div class="stack" id="ways-extra" style="gap:10px; margin-top:10px;' +
+        (waysExpanded ? '' : ' display:none;') + '">' + rest.join('') + '</div>' +
+        '<button class="btn" id="ways-toggle" aria-expanded="' + waysExpanded +
+        '" style="width:100%; margin-top:12px;">' +
+        (waysExpanded ? 'Show fewer jobs ⌃' : 'Show all ' + rows.length + ' jobs ⌄') +
+        '</button>';
+    }
+    return html + '</div>';
   }
 
   /* ----------------------------------------------------------- MY BUCKS */
@@ -636,10 +759,15 @@
         '</p>' +
       '</button>' +
       '<div class="card card-mint" style="margin-top:16px; text-align:center;">' +
-        '<div class="label">⭐ Earned today</div>' +
-        '<div class="big-number" style="font-size:44px;">' + s.day.earnedToday + ' DB</div>' +
-        '<p class="muted" style="margin:6px 0 0;">Great jobs add up!</p>' +
+        '<div class="label">💸 Pending payday</div>' +
+        '<div class="big-number" style="font-size:44px;">' + (s.day.pending || 0) + ' DB</div>' +
+        '<p class="muted" style="margin:6px 0 0;">' +
+          (s.paydayReady
+            ? 'Earned today: ' + s.day.earnedToday + ' DB — pending Bucks land at <strong>9 PM</strong>! 🌙'
+            : 'Earned today: ' + s.day.earnedToday + ' DB. Great jobs add up!') +
+        '</p>' +
       '</div>' +
+      waysToEarnHtml(s) +
       (s.pendingRequest
         ? '<div class="card card-pink" style="margin-top:16px; text-align:center;">' +
             '<div style="font-size:36px;">📬</div>' +
@@ -649,6 +777,11 @@
         : '');
 
     wirePocketControls();
+    var waysBtn = document.getElementById('ways-toggle');
+    if (waysBtn) waysBtn.addEventListener('click', function () {
+      waysExpanded = !waysExpanded;
+      render();
+    });
     var go = document.getElementById('go-savings');
     if (go) go.addEventListener('click', function () { activeTab = 'savings'; render(); });
   }
