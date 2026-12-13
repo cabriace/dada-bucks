@@ -44,6 +44,16 @@ balances/history unchanged, Christa still co-parent, Sophia's pocket
 label editable in her view. Do NOT re-run `schema.sql` on the existing
 project afterwards — it would undo the hardening.
 
+**Small follow-up paste (Dec 13, 9 PM Payday + gifts):**
+existing projects also paste
+[`supabase/repair-2026-12-13-payday-gifts.sql`](supabase/repair-2026-12-13-payday-gifts.sql)
+once (same SQL Editor steps; idempotent, existing balances/history
+untouched). It switches earning to the 9 PM paycheck model and adds
+gift transfers (below). Until it is pasted, Earn/undo/strike/gift
+refuse plainly and say so — the old instant-pay model never mixes in.
+`schema.sql` and the migration file already contain it for fresh
+installs / re-runs.
+
 **Small follow-up paste (Dec 11, leave-family + instant strikes):**
 existing projects also paste
 [`supabase/repair-2026-12-11-leave-family-realtime.sql`](supabase/repair-2026-12-11-leave-family-realtime.sql)
@@ -160,6 +170,7 @@ change or delete — they'd ask the admin.**
 | Edit / delete a task / treat | ✅ all of them | ✅ only ones they made | — |
 | Reset today's strikes | ✅ | ✅ | — |
 | Earn / strikes / approve spends | ✅ | ✅ | — |
+| Gift Bucks (custom transfer) | ✅ | ✅ | — |
 | Confirm a pending child | ✅ | ✅ | — |
 | Confirm a pending co-parent | ✅ | 🔒 admin only | — |
 | Remove a child | ✅ | ✅ | — |
@@ -295,9 +306,34 @@ cannot reach grown-up functions.
 
 - The family **Vault** starts full at **1000 DB**. A parent can change
   the family's max in Settings (raising it mints the difference into the
-  vault; it can't go below the Bucks already in circulation). Earning
-  pays a child *from* the vault; approved spending returns Bucks *to*
-  the vault — so vault + all child stashes + savings always total the cap.
+  vault; it can't go below the Bucks already in circulation). Approved
+  spending returns Bucks *to* the vault.
+- **9 PM Payday (Dec 13, Cesar's paycheck model):** task earnings do
+  NOT land instantly and do NOT write per-task transactions. Each earn
+  *reserves* Bucks out of the vault into that day's **pending**
+  (`daily_state.pending`, per child per pocket; shown on parent
+  Home/Earn and kid My Bucks as "Pending payday — pays at 9 PM").
+  At/after **9:00 PM family-local time** (`families.timezone`, default
+  `America/Denver`; not yet admin-editable in UI) the next app
+  load/refresh/realtime pays each unpaid day's pending into the
+  spendable balance as **one** `Payday 💸` transaction — lazy, no cron,
+  with catch-up (one transaction per missed day, dated in the label).
+  Earnings after 9 PM form a new pending batch that pays on the next
+  load. No pay stub. Invariant at all times:
+  vault + pending + balances + savings = cap, so gifts/earns can never
+  spend Bucks already reserved for payday. Transition: balances and
+  history from before the paste stay exactly as they were; only earns
+  after the paste go pending. There is deliberately no "pay now"
+  button — 9 PM is the rule (to test without waiting, see below).
+- **Gift Bucks (Dec 13):** any active grown-up (admin or co-parent)
+  can send a custom amount + optional note (≤80 chars) from the Earn
+  tab straight into the selected child's balance, out of the vault —
+  birthday/cash-Bucks/just-because, separate from earning. Its own
+  transaction, sender named in the label; the kid gets a 🎁 pop-up
+  (once, no replays). Refused plainly if the vault can't cover it.
+- **Ways to earn (kid, Dec 13):** My Bucks lists the active pocket's
+  jobs read-only (icon, name, +N DB, max/day, today's ✅ progress,
+  first 5 + Show all) under the pending-payday card — no new tab.
 - **Savings & interest:** a child can move Bucks into Savings. Every full
   **100 DB saved earns 1 DB per day**, paid from the vault into Savings so
   it compounds (200 → +2/day, 300 → +3/day…). Interest is credited lazily
@@ -309,9 +345,14 @@ cannot reach grown-up functions.
 - **Tasks** have a payout and a daily max. Progress is keyed by calendar
   date (`task_progress.day` / `daily_state.day`): a new day resets counts
   **and** strikes automatically.
-- **Strikes:** 3 per day. On strike #3, **all of today's earnings are
-  forfeited** back to the vault (recorded as a transaction) and earning
-  is blocked until a grown-up resets strikes.
+- **Strikes:** 3 per day. On strike #3, **today's pending payday is
+  forfeited** back to the vault and earning is blocked until a grown-up
+  resets strikes. Bucks already paid (payday, gifts, balance) are never
+  clawed back. Resetting strikes does **not** restore forfeited
+  pending — earns after a reset count fresh (and can be forfeited by a
+  second strike-3). Undo before payday shrinks pending silently; undo
+  after payday deducts the paid part from balance with an Undo
+  transaction, refused if those Bucks were already spent.
 - **Spending:** the child builds one request in the Shop and taps
   *Complete*. The balance is locked for spending while a request is
   pending (only one at a time, and never more than the child's balance,
@@ -326,7 +367,8 @@ cannot reach grown-up functions.
   ids persist per child (localStorage/sessionStorage), a fresh device
   baselines silently instead of replaying history, and a decision
   made while the app was closed shows once on next open.
-- Every earn, spend, forfeit and undo writes a **timestamped transaction**.
+- Payday, spend, gift and paid-undo write **timestamped transactions**
+  (`transactions.kind` = payday/gift/undo); pending earns don't.
 - Pages update **live** (Supabase realtime): requests, approvals,
   balances, **strikes and task counts**, vault, task/treat edits,
   history, membership changes (confirm/decline/remove/leave) and
@@ -477,13 +519,17 @@ signed-in session.
 
 ## What remains
 
-- **Cesar's future ideas (noted Dec 9, 2026 — NOT built yet, he likes
-  the current behavior for now):**
-  - **9 PM payout model:** instead of Bucks landing instantly, the day's
-    earnings would pay out at 9:00 PM that same day — and 3 strikes
-    before 9 PM means no Bucks for that day at all.
+- **Cesar's future ideas:**
+  - ~~9 PM payout model~~ — **built Dec 13, 2026** (see rules above;
+    needs the Dec 13 repair paste on the existing project). Testing
+    payday without waiting for 9 PM: earn a task (pending, balance
+    unchanged), then either wait for 9 PM and reopen the app, or —
+    on a throwaway/test family only — set that family's timezone in
+    Supabase Table Editor to a zone where it is already past 9 PM and
+    reopen; pending pays as one Payday transaction. Set it back after.
   - **Strike fines:** a strike could carry a small fine/fee the child
     pays, as an additional consequence alongside the strike-3 forfeit.
+    Not built.
 - Optional future polish: a PIN gate on the parent page, push
   notifications to the optional phone number. (Email change and
   password reset flows are built; delivery needs custom SMTP — see
