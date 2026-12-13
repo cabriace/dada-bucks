@@ -27,15 +27,21 @@
  *   - Tasks have a daily max; progress is keyed by calendar date and resets
  *     on a new day (strikes reset too) — via task_progress.day /
  *     daily_state.day rows.
- *   - 3 strikes per day. On strike #3, ALL of today's earnings are forfeited
- *     (moved from the child back to the vault, recorded as a transaction)
- *     and no further earning is allowed that day until a parent resets.
+ *   - 9 PM Payday (Dec 13): task earnings reserve Bucks out of the vault
+ *     into pending (not spendable, no per-task transaction). At/after
+ *     9 PM family-local time the next load pays each unpaid day as ONE
+ *     "Payday" transaction (lazy catch-up). Spends/gifts are their own
+ *     transactions. Invariant: vault + pending + balances + savings = cap.
+ *   - 3 strikes per day. On strike #3, today's PENDING is forfeited back
+ *     to the vault (paid Bucks are never clawed back) and no further
+ *     earning is allowed that day until a parent resets; a reset does
+ *     not restore forfeited pending, new earns count fresh.
  *   - A child may have only ONE pending spend request at a time (the
  *     balance is "locked" for spending while one is pending). A request's
  *     total may not exceed the child's balance; per-item qty caps apply.
  *   - Approve → deduct from child, return to vault, record one spend
  *     transaction per line. Deny → discard, no balance change.
- *   - Every earn / spend / forfeit / undo creates a timestamped transaction.
+ *   - Payday / spend / gift / paid-undo create timestamped transactions.
  *
  * Accounts (see js/auth.js for the screens):
  *   - Parent sign-up creates a family + linking code and seeds it. The
@@ -1099,6 +1105,13 @@
   // until the 2026-12-09 migration has been run. Savings moves check this
   // so the app degrades gracefully in the gap between deploy and migration.
   var savingsSchemaReady = false;
+  // False until dada_payout_pending answers (Dec 13 repair pasted).
+  // Earn/undo/strike/gift refuse plainly before that instead of using
+  // the old instant-pay RPCs, so the model never mixes.
+  var paydayReady = false;
+  var PAYDAY_PENDING = 'Payday needs the small database update first — ' +
+    'a grown-up pastes supabase/repair-2026-12-13-payday-gifts.sql in ' +
+    'Supabase (SQL Editor → Run), then close/reopen the app.';
 
   // child_state / daily_state / task_progress gain family_id in the
   // multi-family migration (one row per child PER family). Reads add
@@ -1142,7 +1155,7 @@
     var res = await q.maybeSingle();
     if (res.error) throw new Error(res.error.message);
     return res.data || { child_id: childId, family_id: familyId || null,
-                         day: day, strikes: 0, earned_today: 0, forfeited: false };
+                         day: day, strikes: 0, earned_today: 0, pending: 0, forfeited: false };
   }
 
   async function saveDaily(daily) {
@@ -1335,7 +1348,9 @@
     var fid = famId || familyId();
     var day = todayKey();
 
-    // Savings interest catches up first, so every number below is fresh.
+    // Payday first (9 PM rule, lazy + catch-up), then savings interest,
+    // so every number below is fresh.
+    await payoutPending(childId, fid);
     await applyInterest(childId, fid);
 
     var childProfile = null;
@@ -1421,10 +1436,14 @@
         };
       }),
       progress: { counts: counts },
-      day: { strikes: daily.strikes, earnedToday: daily.earned_today, forfeited: daily.forfeited },
+      paydayReady: paydayReady,
+      day: { strikes: daily.strikes, earnedToday: daily.earned_today,
+             pending: daily.pending || 0, paidOut: !!daily.paid_out,
+             forfeited: daily.forfeited },
       pendingRequest: pending,
       transactions: (txRes.data || []).map(function (tx) {
-        return { id: tx.id, ts: new Date(tx.created_at).getTime(), label: tx.label, amount: tx.amount };
+        return { id: tx.id, ts: new Date(tx.created_at).getTime(), label: tx.label,
+                   amount: tx.amount, kind: tx.kind || null, familyId: tx.family_id || fid };
       })
     };
   }
@@ -2142,17 +2161,67 @@
     return { ok: true };
   }
 
+  // Lazy 9 PM payout; also the feature probe. Missing RPC = repair not
+  // pasted yet (paydayReady stays false, UI explains). Errors swallowed
+  // like interest — retries next load — except session expiry surfaces
+  // via the snapshot read that follows.
+  async function payoutPending(childId, familyId) {
+    var rpc = await callRpc('dada_payout_pending',
+      famArgs({ p_child_id: childId }, familyId));
+    if (rpc.missing) { paydayReady = false; return { ok: false, missing: true }; }
+    if (rpc.error) return { ok: false, reason: errMsg(rpc.error, 'Payday check failed.') };
+    paydayReady = true;
+    return { ok: true, paid: (rpc.data && rpc.data.paid) || 0,
+             days: (rpc.data && rpc.data.days) || 0 };
+  }
+
+  async function giftBucks(childId, amount, note) {
+    if (!isParentCtx()) return fail('Only a grown-up can send a gift.');
+    amount = Math.floor(Number(amount) || 0);
+    if (!amount || amount <= 0 || amount > 100000) {
+      return fail('Pick an amount between 1 and 100,000 DB.');
+    }
+    var cleanNote = String(note || '').trim().slice(0, 80) || null;
+    var rpc = await callRpc('dada_gift_bucks',
+      famArgs({ p_child_id: childId, p_amount: amount, p_note: cleanNote }));
+    if (rpc.missing) { paydayReady = false; return fail(PAYDAY_PENDING); }
+    if (rpc.error) return fail(errMsg(rpc.error, 'Could not send that gift.'));
+    paydayReady = true;
+    return { ok: true, amount: amount, label: rpc.data && rpc.data.label };
+  }
+
+  // Kid gift pop-up source: own gift transactions, newest first.
+  // Pre-repair the kind column is missing — query errors, return [].
+  async function loadMyGifts() {
+    if (!ctx || !ctx.profile) return [];
+    var res = await sb.from('transactions')
+      .select('id, family_id, amount, label, created_at')
+      .eq('child_id', ctx.profile.id).eq('kind', 'gift')
+      .order('created_at', { ascending: false }).limit(20);
+    if (res.error) return [];
+    return (res.data || []).map(function (tx) {
+      return { id: tx.id, familyId: tx.family_id, amount: tx.amount,
+               label: tx.label, ts: new Date(tx.created_at).getTime() };
+    });
+  }
+
   async function earn(childId, taskId) {
     if (!isParentCtx()) return fail('Only a grown-up can record earning.');
+    if (!paydayReady) {
+      var probe = await payoutPending(childId);
+      if (!probe.ok) return fail(PAYDAY_PENDING);
+    }
     var rpc = await callRpc('dada_earn',
       famArgs({ p_child_id: childId, p_task_id: taskId, p_day: todayKey() }));
     if (rpc.missing) return isMultiCtx() ? rpcMissingFail() : earnDirect(childId, taskId);
     if (rpc.error) return fail(errMsg(rpc.error, 'Could not record that job.'));
-    return { ok: true, payout: rpc.data && rpc.data.payout };
+    return { ok: true, payout: rpc.data && rpc.data.payout,
+             pending: rpc.data && rpc.data.pending };
   }
 
   async function unearn(childId, taskId) {
     if (!isParentCtx()) return fail('Only a grown-up can undo earning.');
+    if (!paydayReady) return fail(PAYDAY_PENDING);
     var rpc = await callRpc('dada_unearn',
       famArgs({ p_child_id: childId, p_task_id: taskId, p_day: todayKey() }));
     if (rpc.missing) return isMultiCtx() ? rpcMissingFail() : unearnDirect(childId, taskId);
@@ -2162,6 +2231,7 @@
 
   async function addStrike(childId) {
     if (!isParentCtx()) return fail('Only a grown-up can add a strike.');
+    if (!paydayReady) return fail(PAYDAY_PENDING);
     var rpc = await callRpc('dada_add_strike',
       famArgs({ p_child_id: childId, p_day: todayKey() }));
     if (rpc.missing) return isMultiCtx() ? rpcMissingFail() : addStrikeDirect(childId);
@@ -2538,6 +2608,7 @@
     for (var i = 0; i < (ctx.pockets || []).length; i++) {
       var pocket = ctx.pockets[i];
       if (pocket.linkStatus !== 'active') continue;
+      await payoutPending(ownId, pocket.familyId);
       await applyInterest(ownId, pocket.familyId);
       var cs = await fetchChildState(ownId, pocket.familyId);
       var daily = await fetchDaily(ownId, day, pocket.familyId);
@@ -2545,6 +2616,7 @@
       pocket.savings = cs.savings;
       pocket.strikes = daily.strikes;
       pocket.earnedToday = daily.earned_today;
+      pocket.pending = daily.pending || 0;
       pocket.forfeited = !!daily.forfeited;
     }
     return ctx.pockets;
@@ -2609,6 +2681,10 @@
     updateMyProfile: updateMyProfile,
     setVaultCap: setVaultCap,
     earn: earn,
+    giftBucks: giftBucks,
+    payoutPending: payoutPending,
+    loadMyGifts: loadMyGifts,
+    PAYDAY_PENDING: PAYDAY_PENDING,
     unearn: unearn,
     addStrike: addStrike,
     resetStrikes: resetStrikes,
