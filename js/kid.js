@@ -675,7 +675,7 @@
   function renderLearning(s) {
     viewEl.innerHTML =
       '<div class="card card-yellow" style="text-align:center; padding:36px 20px;">' +
-        '<img src="icons/buck.jpg?v=20261214a" alt="Buck the piggy-bank mascot" ' +
+        '<img src="icons/buck.jpg?v=20261214b" alt="Buck the piggy-bank mascot" ' +
           'style="width:150px; height:150px; object-fit:cover; border-radius:24px; ' +
           'border:3px solid #1A1A2E; box-shadow:0 4px 0 #1A1A2E;">' +
         '<div class="card-title" style="margin-top:12px;">🎓 Buck Education</div>' +
@@ -700,16 +700,18 @@
       var count = s.progress.counts[t.id] || 0;
       var done = count >= t.max;
       var marks = '';
-      for (var i = 0; i < t.max; i++) marks += i < count ? '✅' : '⬜';
+      for (var i = 0; i < t.max; i++) marks += i < count
+          ? '<span class="progress-mark done">✅</span>'
+          : '<span class="progress-mark"></span>';
       return '<div class="chip" style="' + (done ? 'background:#B8FFC9;' : '') + '">' +
-        '<span style="font-size:26px;" aria-hidden="true">' + esc(t.icon) + '</span>' +
-        '<div style="flex:1; min-width:0;"><strong>' + esc(t.name) + '</strong>' +
+        '<span style="font-size:26px; flex-shrink:0;" aria-hidden="true">' + esc(t.icon) + '</span>' +
+        '<div style="flex:1; min-width:0; overflow:hidden;"><strong>' + esc(t.name) + '</strong>' +
           '<div class="task-meta">+' + t.payout + ' DB · up to ' + t.max + '/day · ' +
           count + ' of ' + t.max + ' done</div>' +
           '<div class="progress-marks" aria-hidden="true">' + marks + '</div>' +
         '</div>' +
-        (done ? '<strong style="color:#15803d;">Done! 🎉</strong>'
-              : '<strong>+' + t.payout + ' DB</strong>') +
+        (done ? '<strong style="color:#15803d; flex-shrink:0; white-space:nowrap;">Done! 🎉</strong>'
+              : '<strong style="flex-shrink:0; white-space:nowrap;">+' + t.payout + ' DB</strong>') +
       '</div>';
     });
     var recent = rows.slice(0, 5).join('');
