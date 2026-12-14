@@ -414,7 +414,7 @@
         '<div class="label">Strikes today</div>' +
         '<div style="display:flex; justify-content:center; margin:10px 0;">' + strikeBadges(s.day.strikes) + '</div>' +
         '<div class="card-title">Strike 3 today 😢</div>' +
-        '<p class="muted">The Bucks you earned today went back to the vault, and no more earning today. Tomorrow is a fresh start — you’ve got this! 🌈</p>' +
+        '<p class="muted">The Bucks you earned today went back to the vault, and earning is paused. A grown-up can reset your strikes to bring them back. You’ve got this! 🌈</p>' +
       '</div>';
     }
     return '<div class="card" style="margin-top:16px; text-align:center;">' +
@@ -675,7 +675,7 @@
   function renderLearning(s) {
     viewEl.innerHTML =
       '<div class="card card-yellow" style="text-align:center; padding:36px 20px;">' +
-        '<img src="icons/buck.jpg?v=20261214c" alt="Buck the piggy-bank mascot" ' +
+        '<img src="icons/buck.jpg?v=20261214d" alt="Buck the piggy-bank mascot" ' +
           'style="width:150px; height:150px; object-fit:cover; border-radius:24px; ' +
           'border:3px solid #1A1A2E; box-shadow:0 4px 0 #1A1A2E;">' +
         '<div class="card-title" style="margin-top:12px;">🎓 Buck Education</div>' +
