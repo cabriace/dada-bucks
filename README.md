@@ -44,6 +44,14 @@ balances/history unchanged, Christa still co-parent, Sophia's pocket
 label editable in her view. Do NOT re-run `schema.sql` on the existing
 project afterwards — it would undo the hardening.
 
+**Small follow-up paste (Dec 14, strike-reset restore):** existing
+projects also paste
+[`supabase/repair-2026-12-14-strike-restore.sql`](supabase/repair-2026-12-14-strike-restore.sql)
+once (idempotent). It makes Reset strikes restore forfeited pending
+(see Strikes below). Until pasted, reset still works the old way
+(strikes zeroed, nothing restored); after pasting, tap Reset strikes
+again to recover any amount still forfeited that day.
+
 **Small follow-up paste (Dec 13, 9 PM Payday + gifts):**
 existing projects also paste
 [`supabase/repair-2026-12-13-payday-gifts.sql`](supabase/repair-2026-12-13-payday-gifts.sql)
@@ -348,9 +356,10 @@ cannot reach grown-up functions.
 - **Strikes:** 3 per day. On strike #3, **today's pending payday is
   forfeited** back to the vault and earning is blocked until a grown-up
   resets strikes. Bucks already paid (payday, gifts, balance) are never
-  clawed back. Resetting strikes does **not** restore forfeited
-  pending — earns after a reset count fresh (and can be forfeited by a
-  second strike-3). Undo before payday shrinks pending silently; undo
+  clawed back. Resetting strikes **restores** the forfeited pending
+  back into pending payday (Dec 14 — accidental strike case), so tasks
+  can then be undone (−) or earned again (+); a second strike-3 can
+  forfeit again, and resetting again restores again. Undo before payday shrinks pending silently; undo
   after payday deducts the paid part from balance with an Undo
   transaction, refused if those Bucks were already spent.
 - **Spending:** the child builds one request in the Shop and taps
