@@ -34,8 +34,9 @@
  *     transactions. Invariant: vault + pending + balances + savings = cap.
  *   - 3 strikes per day. On strike #3, today's PENDING is forfeited back
  *     to the vault (paid Bucks are never clawed back) and no further
- *     earning is allowed that day until a parent resets; a reset does
- *     not restore forfeited pending, new earns count fresh.
+ *     earning is allowed that day until a parent resets; resetting
+ *     strikes RESTORES the forfeited pending (Dec 14, accidental
+ *     strike case), so tasks can then be undone or earned again.
  *   - A child may have only ONE pending spend request at a time (the
  *     balance is "locked" for spending while one is pending). A request's
  *     total may not exceed the child's balance; per-item qty caps apply.
@@ -1439,7 +1440,8 @@
       paydayReady: paydayReady,
       day: { strikes: daily.strikes, earnedToday: daily.earned_today,
              pending: daily.pending || 0, paidOut: !!daily.paid_out,
-             forfeited: daily.forfeited },
+             forfeited: daily.forfeited,
+             forfeitedAmount: daily.forfeited_amount || 0 },
       pendingRequest: pending,
       transactions: (txRes.data || []).map(function (tx) {
         return { id: tx.id, ts: new Date(tx.created_at).getTime(), label: tx.label,
@@ -1569,16 +1571,42 @@
   }
 
   /**
-   * Parent reset: strikes back to 0 and earning re-enabled.
-   * (Forfeited earnings are NOT restored — that is the consequence.)
+   * Parent reset: strikes back to 0, earning re-enabled, and any
+   * forfeited pending restored from the vault (Dec 14 rule). Direct
+   * fallback (pre-RPC databases): best-effort with the columns that
+   * exist; the RPC path is authoritative.
    */
   async function resetStrikesDirect(childId) {
-    var daily = await fetchDaily(childId, todayKey(), familyId());
-    daily.family_id = familyId();
+    var fid = familyId();
+    var daily = await fetchDaily(childId, todayKey(), fid);
+    daily.family_id = fid;
+    var owed = daily.forfeited_amount || 0;
+    var restored = 0;
+    if (owed > 0) {
+      var famState = await fetchFamilyState(fid);
+      restored = Math.min(owed, Math.max(0, famState.vault || 0));
+      if (restored > 0) await setVault(fid, famState.vault - restored);
+    }
     daily.strikes = 0;
     daily.forfeited = false;
-    await saveDaily(daily);
-    return { ok: true };
+    daily.pending = (daily.pending || 0) + restored;
+    daily.earned_today = (daily.earned_today || 0) + restored;
+    daily.forfeited_amount = owed - restored;
+    var row = {
+      child_id: daily.child_id, day: daily.day, strikes: 0,
+      earned_today: daily.earned_today, forfeited: false,
+      pending: daily.pending, forfeited_amount: daily.forfeited_amount
+    };
+    if (isMultiCtx()) row.family_id = fid;
+    var res = await sb.from('daily_state').upsert(row,
+      { onConflict: isMultiCtx() ? 'child_id,family_id,day' : 'child_id,day' });
+    if (res.error) {
+      // Older database without pending/forfeited_amount columns:
+      // fall back to the plain strike reset.
+      await saveDaily(daily);
+      return { ok: true, restoredAmount: 0 };
+    }
+    return { ok: true, restoredAmount: restored };
   }
 
   /* ---------------------------------------------------------------- SPEND */
@@ -2246,7 +2274,10 @@
       famArgs({ p_child_id: childId, p_day: todayKey() }));
     if (rpc.missing) return isMultiCtx() ? rpcMissingFail() : resetStrikesDirect(childId);
     if (rpc.error) return fail(errMsg(rpc.error, 'Could not reset strikes.'));
-    return { ok: true };
+    // restored_amount is absent on the pre-Dec-14 function (before the
+    // repair paste) — reset still works the old way, restored 0.
+    return { ok: true,
+             restoredAmount: (rpc.data && rpc.data.restored_amount) || 0 };
   }
 
   async function createRequest(lines) {
@@ -2618,6 +2649,7 @@
       pocket.earnedToday = daily.earned_today;
       pocket.pending = daily.pending || 0;
       pocket.forfeited = !!daily.forfeited;
+      pocket.forfeitedAmount = daily.forfeited_amount || 0;
     }
     return ctx.pockets;
   }
