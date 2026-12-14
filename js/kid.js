@@ -675,7 +675,7 @@
   function renderLearning(s) {
     viewEl.innerHTML =
       '<div class="card card-yellow" style="text-align:center; padding:36px 20px;">' +
-        '<img src="icons/buck.jpg?v=20261214b" alt="Buck the piggy-bank mascot" ' +
+        '<img src="icons/buck.jpg?v=20261214c" alt="Buck the piggy-bank mascot" ' +
           'style="width:150px; height:150px; object-fit:cover; border-radius:24px; ' +
           'border:3px solid #1A1A2E; box-shadow:0 4px 0 #1A1A2E;">' +
         '<div class="card-title" style="margin-top:12px;">🎓 Buck Education</div>' +
@@ -696,14 +696,19 @@
   // it pays, today's progress. A grown-up taps + on their Earn tab.
   function waysToEarnHtml(s) {
     if (!s.tasks.length) return '';
-    var rows = s.tasks.map(function (t) {
+    // ONE stack for every row (first 5 + the rest identical container);
+    // rows past 5 hide individually until expanded. Two stacks let the
+    // first group size differently from the rest on stale-cached CSS.
+    var rows = s.tasks.map(function (t, idx) {
       var count = s.progress.counts[t.id] || 0;
       var done = count >= t.max;
+      var hidden = idx >= 5 && !waysExpanded;
       var marks = '';
       for (var i = 0; i < t.max; i++) marks += i < count
           ? '<span class="progress-mark done">✅</span>'
           : '<span class="progress-mark"></span>';
-      return '<div class="chip" style="' + (done ? 'background:#B8FFC9;' : '') + '">' +
+      return '<div class="chip" style="' + (done ? 'background:#B8FFC9;' : '') +
+        (hidden ? 'display:none;' : '') + '">' +
         '<span style="font-size:26px; flex-shrink:0;" aria-hidden="true">' + esc(t.icon) + '</span>' +
         '<div style="flex:1; min-width:0; overflow:hidden;"><strong>' + esc(t.name) + '</strong>' +
           '<div class="task-meta">+' + t.payout + ' DB · up to ' + t.max + '/day · ' +
@@ -714,16 +719,12 @@
               : '<strong style="flex-shrink:0; white-space:nowrap;">+' + t.payout + ' DB</strong>') +
       '</div>';
     });
-    var recent = rows.slice(0, 5).join('');
-    var rest = rows.slice(5);
     var html = '<div class="card" style="margin-top:16px;">' +
       '<div class="label">⭐ Ways to earn</div>' +
       '<p class="muted" style="margin:6px 0 12px;">Do a job, tell a grown-up, and Bucks wait for your <strong>9 PM payday</strong> 💸</p>' +
-      '<div class="stack" style="gap:10px;">' + recent + '</div>';
-    if (rest.length) {
-      html += '<div class="stack" id="ways-extra" style="gap:10px; margin-top:10px;' +
-        (waysExpanded ? '' : ' display:none;') + '">' + rest.join('') + '</div>' +
-        '<button class="btn" id="ways-toggle" aria-expanded="' + waysExpanded +
+      '<div class="stack" style="gap:10px;">' + rows.join('') + '</div>';
+    if (rows.length > 5) {
+      html += '<button class="btn" id="ways-toggle" aria-expanded="' + waysExpanded +
         '" style="width:100%; margin-top:12px;">' +
         (waysExpanded ? 'Show fewer jobs ⌃' : 'Show all ' + rows.length + ' jobs ⌄') +
         '</button>';
