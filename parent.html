@@ -2,6 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://kswbnliwvyhojtadrcxq.supabase.co wss://kswbnliwvyhojtadrcxq.supabase.co; object-src 'none'; manifest-src 'self'; base-uri 'self'; form-action 'self'">
   <title>Dada Bucks — Grown-ups</title>
@@ -13,7 +16,24 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Dada Bucks">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <link rel="stylesheet" href="css/style.css?v=20261214b">
+  <link rel="stylesheet" href="css/style.css?v=20261214c">
+  <!-- Critical containment (inline, after stylesheet): if a phone holds a
+       stale cached style.css, fresh HTML alone still keeps every card/row
+       inside the screen. Mirrors css/style.css — keep in sync. -->
+  <style>
+    *{box-sizing:border-box}
+    html,body{max-width:100%;overflow-x:hidden;overflow-x:clip}
+    .wrap{width:100%;min-width:0;max-width:min(880px,100%)}
+    .card{width:100%;min-width:0;max-width:100%}
+    .stack,.tx-list{display:grid;width:100%;min-width:0;max-width:100%;grid-template-columns:minmax(0,1fr)}
+    .stack>*,.tx-list>*{min-width:0;max-width:100%}
+    .chip{display:flex;width:100%;min-width:0;max-width:100%}
+    .chip>*{min-width:0}
+    .chip>strong{flex-shrink:0;white-space:nowrap}
+    .progress-marks{display:flex;flex-wrap:wrap;gap:3px;max-width:100%;margin-top:4px}
+    .progress-mark{flex:0 0 auto;width:15px;height:15px;border-radius:3px;background:#E3E3EC}
+    .progress-mark.done{background:transparent;font-size:13px;line-height:15px;text-align:center}
+  </style>
 </head>
 <body class="app-shell">
   <!-- PARENT VIEW — requires a signed-in parent/co-parent (js/parent.js
@@ -42,8 +62,8 @@
   <div id="toast-root"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js" integrity="sha384-52qrr4g2otI6DO3GY9aVkrMvpcIQmZsUFXzMF3SqV/x7cWDxfdXmNBaNj1lio1MV" crossorigin="anonymous"></script>
-  <script src="js/config.js?v=20261214b"></script>
-  <script src="js/store.js?v=20261214b"></script>
-  <script src="js/parent.js?v=20261214b"></script>
+  <script src="js/config.js?v=20261214c"></script>
+  <script src="js/store.js?v=20261214c"></script>
+  <script src="js/parent.js?v=20261214c"></script>
 </body>
 </html>
