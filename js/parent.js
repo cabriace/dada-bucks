@@ -138,6 +138,24 @@
     toast._t = setTimeout(function () { root.innerHTML = ''; }, 2600);
   }
 
+  // Reset strikes (Home + Settings buttons share this): confirm, then
+  // restore any forfeited pending back into pending payday (Dec 14).
+  async function confirmResetStrikes() {
+    var owed = (S && S.day && S.day.forfeitedAmount) || 0;
+    var msg = 'Are you sure you want to reset today’s strikes' +
+      (S ? ' for ' + S.child.name : '') + '?' +
+      (owed > 0
+        ? ' This also restores ' + owed + ' DB of forfeited pending payday.'
+        : ' Any forfeited pending Bucks will be restored.');
+    if (!confirm(msg)) return;
+    var r = await Store.resetStrikes(currentChildId());
+    if (!r.ok) { toast(r.reason || 'Could not reset strikes.'); return; }
+    toast(r.restoredAmount > 0
+      ? 'Strikes reset — ' + r.restoredAmount + ' DB back in pending payday 💸'
+      : 'Strikes reset. Fresh start! 🌈');
+    refresh();
+  }
+
   // Instant updates must not eat unsaved typing: inputs the user has
   // touched (data-dirty) keep their value across a realtime re-render,
   // and scroll position is restored. Tab/sub-page already survive via
@@ -350,7 +368,7 @@
   function renderLearning() {
     viewEl.innerHTML =
       '<div class="card card-yellow" style="text-align:center; padding:36px 20px;">' +
-        '<img src="icons/buck.jpg?v=20261214c" alt="Buck the piggy-bank mascot" ' +
+        '<img src="icons/buck.jpg?v=20261214d" alt="Buck the piggy-bank mascot" ' +
           'style="width:120px; height:120px; object-fit:cover; border-radius:24px; ' +
           'border:3px solid #1A1A2E; box-shadow:0 4px 0 #1A1A2E;">' +
         '<div class="card-title" style="margin-top:12px;">🎓 Buck Education</div>' +
@@ -439,8 +457,10 @@
             '<span class="muted">' + S.day.strikes + ' of ' + Store.MAX_STRIKES + '</span>' +
           '</div>' +
           (S.day.forfeited
-            ? '<p style="font-weight:800; color:#dc2626; margin:12px 0 0;">Strike 3 — today’s pending payday was forfeited and earning is paused. Reset strikes to start fresh (forfeited Bucks stay in the vault).</p>'
-            : '<p class="muted" style="margin:12px 0 0;">Careful: strike 3 forfeits today’s pending payday.</p>') +
+            ? '<p style="font-weight:800; color:#dc2626; margin:12px 0 0;">Strike 3 — today’s pending payday was forfeited and earning is paused. Reset strikes to restore the forfeited Bucks and start fresh.</p>'
+            : (S.day.forfeitedAmount > 0
+              ? '<p style="font-weight:800; color:#dc2626; margin:12px 0 0;">' + S.day.forfeitedAmount + ' DB of today’s pending payday is still forfeited. Tap Reset strikes to restore it.</p>'
+              : '<p class="muted" style="margin:12px 0 0;">Careful: strike 3 forfeits today’s pending payday.</p>')) +
           '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:14px;">' +
             '<button class="btn btn-coral" id="btn-strike" ' + (S.day.strikes >= Store.MAX_STRIKES ? 'disabled' : '') + '>Add a strike</button>' +
             '<button class="btn" id="btn-strike-reset">Reset strikes</button>' +
@@ -458,13 +478,7 @@
       else toast('Strike ' + r.strikes + ' of ' + Store.MAX_STRIKES + '.');
       refresh();
     });
-    document.getElementById('btn-strike-reset').addEventListener('click', async function () {
-      if (!confirm('Are you sure you want to reset today’s strikes' +
-          (S ? ' for ' + S.child.name : '') + '?')) return;
-      await Store.resetStrikes(currentChildId());
-      toast('Strikes reset. Fresh start! 🌈');
-      refresh();
-    });
+    document.getElementById('btn-strike-reset').addEventListener('click', confirmResetStrikes);
     var go = document.getElementById('go-requests');
     if (go) go.addEventListener('click', function () { activeTab = 'requests'; render(); });
   }
@@ -1138,12 +1152,7 @@
   function wireStrikeReset() {
     var btn = document.getElementById('btn-strike-reset-2');
     if (!btn || !S) return;
-    btn.addEventListener('click', async function () {
-      if (!confirm('Are you sure you want to reset today’s strikes for ' + S.child.name + '?')) return;
-      await Store.resetStrikes(currentChildId());
-      toast('Strikes reset. Fresh start! 🌈');
-      refresh();
-    });
+    btn.addEventListener('click', confirmResetStrikes);
   }
 
   function wireResetEconomy() {
