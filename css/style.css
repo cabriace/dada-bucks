@@ -104,6 +104,7 @@ input, select { font-family: inherit; }
 
 /* ----------------------------------------------------------------- cards */
 .card {
+  width: 100%;
   min-width: 0;
   max-width: 100%;
   background: #fff;
