@@ -2365,7 +2365,7 @@ begin
      or p_daily_max is null or p_daily_max < 1 or p_daily_max > 1000 then
     raise exception 'A task needs a name, payout and daily max.';
   end if;
-  select count(*) into v_sort from public.tasks
+  select coalesce(max(sort), -1) + 1 into v_sort from public.tasks
     where family_id = me.family_id and active;
   insert into public.tasks
     (family_id, name, icon, payout, daily_max, sort, created_by)
@@ -2448,6 +2448,40 @@ begin
     raise exception 'Task not found.';
   end if;
   return jsonb_build_object('ok', true, 'family_id', me.family_id);
+end;
+$$;
+
+create or replace function public.dada_reorder_tasks(
+  p_task_ids uuid[], p_family_id uuid default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  me public.memberships;
+  v_count int;
+begin
+  me := public.dada_resolve_membership(p_family_id, array['parent']);
+  if p_task_ids is null or coalesce(array_length(p_task_ids, 1), 0) = 0 then
+    raise exception 'No tasks to reorder.';
+  end if;
+  if (select count(distinct x) from unnest(p_task_ids) as x)
+       <> array_length(p_task_ids, 1) then
+    raise exception 'That task list has duplicates.';
+  end if;
+  select count(*) into v_count from public.tasks
+    where family_id = me.family_id and active and id = any (p_task_ids);
+  if v_count <> array_length(p_task_ids, 1) then
+    raise exception 'Those tasks do not all belong to this family.';
+  end if;
+  update public.tasks t
+    set sort = pos.ord - 1
+    from unnest(p_task_ids) with ordinality as pos(id, ord)
+    where t.id = pos.id and t.family_id = me.family_id;
+  return jsonb_build_object('ok', true, 'family_id', me.family_id,
+    'count', v_count);
 end;
 $$;
 
@@ -2969,6 +3003,7 @@ grant execute on function
   public.dada_add_task(text, text, int, int, uuid),
   public.dada_update_task(uuid, text, text, int, int, uuid),
   public.dada_delete_task(uuid, uuid),
+  public.dada_reorder_tasks(uuid[], uuid),
   public.dada_add_spend_item(text, text, int, text, int, uuid),
   public.dada_update_spend_item(uuid, text, text, int, text, int, boolean, uuid),
   public.dada_delete_spend_item(uuid, uuid),
