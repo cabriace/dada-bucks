@@ -813,10 +813,16 @@
    * with any live session; no email round-trip). Used from the profile
    * editors on both pages, e.g. to replace a throwaway test password.
    */
-  async function changePassword(newPassword) {
+  async function changePassword(newPassword, currentPassword) {
     newPassword = String(newPassword || '');
     if (!validNewPassword(newPassword)) {
       return fail('Your new password needs at least ' + PASSWORD_MIN + ' characters.');
+    }
+    // Settings pass the current password (Dec 15): verify it first via
+    // reauth. Recovery/kid flows call without it and are unchanged.
+    if (currentPassword != null) {
+      var check = await reauth(currentPassword);
+      if (!check.ok) return check;
     }
     var res = await sb.auth.updateUser({ password: newPassword });
     if (res.error) return fail(errMsg(res.error, 'Could not change your password.'));
