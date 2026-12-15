@@ -1000,3 +1000,21 @@ input, select { font-family: inherit; }
   text-align: center; padding: 8px 12px; margin-bottom: 10px;
 }
 .checkout-spacer { height: 104px; }
+
+/* Dec 15 parent polish: centered stacked forms + 3-row editor rows. */
+.center-stack { display: grid; gap: 12px; justify-items: center; text-align: center; width: 100%; }
+.center-stack .field { width: 100%; max-width: 420px; text-align: center; }
+.center-stack .input { width: 100%; max-width: 420px; text-align: center; }
+.center-stack .label { text-align: center; }
+.section-heading-big { font-size: 19px; font-weight: 900; text-align: center; color: #1A1A2E; }
+.family-action { margin-top: 20px; padding-top: 16px; border-top: 3px dashed rgba(26,26,46,0.18); }
+.family-action .info-btn { top: 14px; right: 0; }
+.chip.editor-row { display: grid; gap: 10px; justify-items: stretch; text-align: center; }
+.editor-head { display: flex; align-items: center; justify-content: center; gap: 10px; min-width: 0; }
+.editor-icon { font-size: 26px; line-height: 1; flex-shrink: 0; }
+.editor-name { flex: 1 1 auto; min-width: 0; max-width: 420px; text-align: center; }
+.editor-fields { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.editor-fields .field { text-align: center; justify-items: center; }
+.editor-fields .input.num { width: 84px; }
+.editor-unit { width: 110px; text-align: center; }
+.editor-actions { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px; }
