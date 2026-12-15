@@ -217,7 +217,7 @@
   // them straight to parent.html / kid.html / waiting / finish-setup).
   function showLanding() {
     setView(
-      '<h1 class="hero-title animate-pop">Dada Bucks! 🪙</h1>' +
+      '<h1 class="hero-title animate-pop">Dada Bucks!</h1>' +
       '<p class="hero-sub">Kids earn pretend Bucks for chores and routines,<br>' +
       'then spend them on fun treats — with a grown-up approving every spend.</p>' +
       '<div style="display:flex; gap:12px; flex-wrap:wrap; justify-content:center; max-width:520px; margin:22px auto 0;">' +
@@ -277,7 +277,7 @@
   // ONE sign-in form for everyone; routing by role happens after.
   function showSignIn(errorText, noticeText) {
     setView(
-      '<h2 class="section-title" style="color:#fff; text-align:center;">Welcome back! 🪙</h2>' +
+      '<h2 class="section-title" style="color:#fff; text-align:center;">Welcome back!</h2>' +
       '<div class="card card-cream" style="max-width:520px; margin:18px auto 0;">' +
         (noticeText ? '<p style="font-weight:800; color:#15803d; margin:0 0 12px;">' + esc(noticeText) + '</p>' : '') +
         '<div class="field" style="margin-bottom:12px;"><span class="label">Email</span>' +
@@ -533,7 +533,7 @@
   function showChildAuth(mode, errorText) {
     var isSignup = mode === 'signup';
     setView(
-      '<h2 class="section-title" style="color:#fff; text-align:center;">Kids 🪙</h2>' +
+      '<h2 class="section-title" style="color:#fff; text-align:center;">Kids</h2>' +
       '<p class="hero-sub">Create your kid account.</p>' +
       '<div class="card card-cyan" style="max-width:520px; margin:18px auto 0;">' +
         (isSignup
