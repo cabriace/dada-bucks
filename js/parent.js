@@ -1037,8 +1037,9 @@
 
       var taskRows = S.tasks.map(function (t) {
         var dis = t.canEdit ? '' : ' disabled';
-        return '<div class="chip editor-row">' +
+        return '<div class="chip editor-row" data-task-card="' + t.id + '">' +
           '<div class="editor-head">' +
+            (isAdmin ? '<button type="button" class="drag-handle" data-drag="' + t.id + '" aria-label="Drag to reorder ' + esc(t.name) + '" title="Drag to reorder">≡</button>' : '') +
             '<span class="editor-icon">' + esc(t.icon) + '</span>' +
             '<input class="input editor-name" value="' + esc(t.name) + '" data-tf="name" data-id="' + t.id + '" aria-label="Task name"' + dis + '>' +
           '</div>' +
@@ -1061,7 +1062,7 @@
         '<div class="card card-cream" style="text-align:center;">' +
           '<div class="card-title card-title-center">Tasks &amp; payouts</div>' +
           '<p class="muted" style="text-align:center;">Change what a job pays and how often it can be done each day.' +
-          (isAdmin ? '' : ' Tasks the admin set up are locked — ask them to change those, and add your own below.') + '</p>' +
+          (isAdmin ? ' Drag the ≡ handle to reorder — Earn and Sophia’s Ways to Earn follow the same order.' : ' Tasks the admin set up are locked — ask them to change those, and add your own below.') + '</p>' +
           '<div class="stack" style="gap:10px;">' + taskRows + '</div>' +
           '<div class="chip editor-row" style="margin-top:12px; background:#FFF6D6;">' +
             '<div class="editor-head"><input class="input editor-name" id="nt-name" placeholder="New task name"></div>' +
@@ -1294,6 +1295,7 @@
   }
 
   function wireTasksCard() {
+    wireTaskDrag();
     viewEl.querySelectorAll('[data-tsave]').forEach(function (btn) {
       btn.addEventListener('click', async function () {
         var id = btn.getAttribute('data-tsave');
@@ -1323,6 +1325,72 @@
       toast(r.ok ? 'Task added! ⭐' : r.reason);
       if (r.ok) refresh();
     });
+  }
+
+
+  // Drag-and-drop task order (admin handles only). Pointer events so
+  // touch (iOS Safari) and mouse share one path; the handle has
+  // touch-action:none so dragging never scrolls the page. Cards swap
+  // live in the DOM; on drop the full id order saves via RPC, and a
+  // failure (e.g. pre-paste) refreshes back to the stored order.
+  function wireTaskDrag() {
+    viewEl.querySelectorAll('[data-drag]').forEach(function (handle) {
+      handle.addEventListener('keydown', function (e) {
+        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+        e.preventDefault();
+        var card = handle.closest('[data-task-card]');
+        var sib = e.key === 'ArrowUp' ? card.previousElementSibling : card.nextElementSibling;
+        if (!sib || !sib.hasAttribute('data-task-card')) return;
+        if (e.key === 'ArrowUp') card.parentNode.insertBefore(card, sib);
+        else card.parentNode.insertBefore(sib, card);
+        saveTaskOrder(card.parentNode);
+        var h = card.querySelector('[data-drag]'); if (h) h.focus();
+      });
+      handle.addEventListener('pointerdown', function (e) {
+        e.preventDefault();
+        var card = handle.closest('[data-task-card]');
+        if (!card) return;
+        var list = card.parentNode;
+        var startOrder = taskOrderOf(list);
+        card.classList.add('dragging');
+        try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+        function move(ev) {
+          var sibs = Array.prototype.slice.call(list.querySelectorAll('[data-task-card]'));
+          for (var i = 0; i < sibs.length; i++) {
+            var sib = sibs[i];
+            if (sib === card) continue;
+            var r = sib.getBoundingClientRect();
+            var mid = r.top + r.height / 2;
+            if (ev.clientY < mid && sib.compareDocumentPosition(card) & 4) {
+              list.insertBefore(card, sib); break;
+            }
+            if (ev.clientY > mid && sib.compareDocumentPosition(card) & 2) {
+              list.insertBefore(card, sib.nextSibling); break;
+            }
+          }
+        }
+        function up() {
+          handle.removeEventListener('pointermove', move);
+          handle.removeEventListener('pointerup', up);
+          handle.removeEventListener('pointercancel', up);
+          card.classList.remove('dragging');
+          if (taskOrderOf(list).join() !== startOrder.join()) saveTaskOrder(list);
+        }
+        handle.addEventListener('pointermove', move);
+        handle.addEventListener('pointerup', up);
+        handle.addEventListener('pointercancel', up);
+      });
+    });
+  }
+  function taskOrderOf(list) {
+    return Array.prototype.map.call(
+      list.querySelectorAll('[data-task-card]'),
+      function (c) { return c.getAttribute('data-task-card'); });
+  }
+  async function saveTaskOrder(list) {
+    var r = await Store.reorderTasks(taskOrderOf(list));
+    toast(r.ok ? 'Task order saved. ≡' : r.reason);
+    refresh(); // success: confirm from DB; failure: snap back
   }
 
   function wireTreatsCard() {
