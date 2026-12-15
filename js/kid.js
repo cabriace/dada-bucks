@@ -76,8 +76,8 @@
   /* ---------------------------------------------------- info eye 👁️ */
   // Reusable "what does this do?" eye-in-a-circle button. Tapping it
   // opens a short kid-friendly pop-up instead of wordy page text.
-  // Shop is the first page using it (2026-12-14); other pages can add
-  // infoEye(text) + wireInfoEyes(viewEl) when Mr Cesar approves.
+  // Shop first (2026-12-14), then Ways to Earn on My Bucks; other
+  // pages can add infoEye(text) + wireInfoEyes(viewEl) as approved.
   function infoEye(text, label) {
     return '<button type="button" class="info-eye-btn" data-info-eye="' +
       esc(text) + '" aria-label="' + esc(label || 'What does this do?') +
@@ -568,7 +568,7 @@
           '<span class="pocket-label">🏠 ' + esc(pk.label) + (pk.selected ? ' ✓' : '') + '</span>' +
           '<span class="pocket-balance">' + (pk.balance == null ? '…' : pk.balance) + ' DB</span>' +
           '<span class="pocket-meta">🐷 Savings ' + (pk.savings == null ? '…' : pk.savings) +
-            ' DB · 💸 Pending ' + (pk.pending == null ? '…' : pk.pending) + ' DB · Strikes ' + (pk.strikes == null ? '…' : pk.strikes) + '/' + Store.MAX_STRIKES + '</span>' +
+            ' DB · Pending ' + (pk.pending == null ? '…' : pk.pending) + ' DB · Strikes ' + (pk.strikes == null ? '…' : pk.strikes) + '/' + Store.MAX_STRIKES + '</span>' +
         '</button>' +
         '<button class="pocket-edit" data-edit-pocket="' + pk.familyId +
           '" aria-label="Rename the ' + esc(pk.label) + ' pocket">✏️</button>' +
@@ -717,7 +717,7 @@
   function renderLearning(s) {
     viewEl.innerHTML =
       '<div class="card card-yellow" style="text-align:center; padding:36px 20px;">' +
-        '<img src="icons/buck.jpg?v=20261214e" alt="Buck the piggy-bank mascot" ' +
+        '<img src="icons/buck.jpg?v=20261214f" alt="Buck the piggy-bank mascot" ' +
           'style="width:150px; height:150px; object-fit:cover; border-radius:24px; ' +
           'border:3px solid #1A1A2E; box-shadow:0 4px 0 #1A1A2E;">' +
         '<div class="card-title" style="margin-top:12px;">🎓 Buck Education</div>' +
@@ -762,8 +762,11 @@
       '</div>';
     });
     var html = '<div class="card" style="margin-top:16px;">' +
-      '<div class="label">⭐ Ways to earn</div>' +
-      '<p class="muted" style="margin:6px 0 12px;">Do a job, tell a grown-up, and Bucks wait for your <strong>9 PM payday</strong> 💸</p>' +
+      '<div style="display:flex; align-items:center; gap:8px; margin-bottom:12px;">' +
+        '<div class="card-title">⭐ Ways to Earn</div>' +
+        infoEye('Do a job, tell a grown-up, and Bucks wait for your 9 PM payday.',
+          'How Ways to Earn works') +
+      '</div>' +
       '<div class="stack" style="gap:10px;">' + rows.join('') + '</div>';
     if (rows.length > 5) {
       html += '<button class="btn" id="ways-toggle" aria-expanded="' + waysExpanded +
@@ -776,35 +779,31 @@
 
   /* ----------------------------------------------------------- MY BUCKS */
   function renderBalance(s) {
-    // Progress toward the next interest tier (the next full 100 saved).
-    var toNext = 100 - (s.savings % 100);
-    var pct = s.savings === 0 ? 0 : (s.savings % 100);
+    // Checking + Savings balances together at the top (Mr Cesar,
+    // 2026-12-14): checking as-is, savings right underneath, then
+    // strikes, pending payday, ways to earn. The next-goal progress
+    // bar lives on the Savings tab only.
     viewEl.innerHTML =
       pocketCardsHtml() +
       '<div class="card card-yellow" style="text-align:center;' +
         (showPockets() ? ' margin-top:16px;' : '') + '">' +
+        '<div class="label">Checking</div>' +
         '<div class="avatar-big animate-bounce-soft">' + esc(s.child.avatar) + '</div>' +
         (showPockets() ? '<div class="pocket-banner">🏠 ' + esc(activePocketLabel()) + '</div>' : '') +
         '<div class="label">Hi ' + esc(s.child.name) + '! You have</div>' +
         '<div class="balance-display animate-pop">' + s.childBalance + '</div>' +
-        '<div class="card-title">Dada Bucks 🪙</div>' +
+        '<div class="card-title">Dada Bucks</div>' +
       '</div>' +
-      strikesCard(s) +
-      '<button class="card" id="go-savings" style="margin-top:16px; width:100%; text-align:left; cursor:pointer; font:inherit; color:inherit;">' +
-        '<div class="label">Savings</div>' +
-        '<div style="display:flex; justify-content:space-between; align-items:baseline; margin-top:4px;">' +
-          '<span class="big-number" style="font-size:36px;">' + s.savings + ' DB</span>' +
-          '<span class="label" style="color:#16a34a;">+' + s.savingsRate + ' DB every day 🌱</span>' +
+      '<button class="card card-pink" id="go-savings" style="margin-top:16px; width:100%; text-align:left; cursor:pointer; font:inherit; color:inherit;">' +
+        '<div class="card-title">🐷 Savings</div>' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-top:6px;">' +
+          '<span class="big-number" style="font-size:42px;">' + s.savings + ' DB</span>' +
+          '<span style="background:#B8FFC9; border:3px solid #1A1A2E; border-radius:999px; padding:4px 12px; font-weight:900; color:#15803d;">+' + s.savingsRate + ' DB every day 🌱</span>' +
         '</div>' +
-        '<div class="progress" style="margin-top:8px;"><div class="progress-fill" style="width:' + pct + '%;"></div></div>' +
-        '<p class="muted" style="margin:10px 0 0;">' +
-          (s.savingsRate === 0
-            ? 'Save ' + toNext + ' DB and it grows by itself!'
-            : 'Only ' + toNext + ' more Bucks saved and you’ll earn ' + (s.savingsRate + 1) + ' a day!') +
-        '</p>' +
       '</button>' +
+      strikesCard(s) +
       '<div class="card card-mint" style="margin-top:16px; text-align:center;">' +
-        '<div class="label">💸 Pending payday</div>' +
+        '<div class="label">Pending payday</div>' +
         '<div class="big-number" style="font-size:44px;">' + (s.day.pending || 0) + ' DB</div>' +
         '<p class="muted" style="margin:6px 0 0;">' +
           (s.paydayReady
@@ -822,6 +821,7 @@
         : '');
 
     wirePocketControls();
+    wireInfoEyes(viewEl);
     var waysBtn = document.getElementById('ways-toggle');
     if (waysBtn) waysBtn.addEventListener('click', function () {
       waysExpanded = !waysExpanded;
