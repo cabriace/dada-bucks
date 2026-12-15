@@ -936,22 +936,36 @@ input, select { font-family: inherit; }
 .progress-mark.done { background: transparent; font-size: 13px; line-height: 15px; text-align: center; }
 
 /* ------------------------------------------------ kid Shop redesign */
-/* Big price pill, quiet meta, eye info button, floating checkout
-   hovering just above the bottom tab bar (2026-12-14). */
+/* Big price pill, quiet meta, circled-i info button, floating
+   checkout hovering just above the bottom tab bar (2026-12-14;
+   info icon + body-level checkout portal fixed 2026-12-15). */
 .shop-balance-row {
   display: flex; align-items: center; gap: 10px;
   color: #fff; font-weight: 800; font-size: 17px; margin: 0 0 16px;
 }
 .shop-balance-row strong { font-size: 20px; }
-.info-eye-btn {
+.info-btn {
   flex-shrink: 0; width: 36px; height: 36px; border-radius: 50%;
   background: #fff; border: 3px solid #1A1A2E; box-shadow: 0 3px 0 #1A1A2E;
-  font-size: 17px; line-height: 1; cursor: pointer; padding: 0;
+  cursor: pointer; padding: 0;
   display: inline-flex; align-items: center; justify-content: center;
   touch-action: manipulation; -webkit-tap-highlight-color: transparent;
 }
-.info-eye-btn:active { transform: translateY(2px); box-shadow: 0 1px 0 #1A1A2E; }
-.info-emoji { font-size: 54px; line-height: 1.15; }
+.info-btn:active { transform: translateY(2px); box-shadow: 0 1px 0 #1A1A2E; }
+/* The information "i": serif italic, like the classic ⓘ glyph but
+   drawn with text so it renders identically on iOS. */
+.info-i {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-style: italic; font-weight: 700; font-size: 21px;
+  line-height: 1; color: #1A1A2E;
+}
+.info-icon {
+  width: 64px; height: 64px; margin: 0 auto; border-radius: 50%;
+  background: #FFD200; border: 3px solid #1A1A2E;
+  box-shadow: 0 4px 0 #1A1A2E;
+  display: flex; align-items: center; justify-content: center;
+}
+.info-icon .info-i { font-size: 38px; }
 .price-pill {
   display: inline-block; margin-top: 6px;
   background: #FFD200; border: 3px solid #1A1A2E; border-radius: 999px;
@@ -959,10 +973,14 @@ input, select { font-family: inherit; }
   font-size: 24px; font-weight: 900; line-height: 1.25; white-space: nowrap;
 }
 .shop-card .shop-meta { margin-top: 6px; }
+/* Direct <body> child (see syncCheckoutFloat in kid.js): fixed
+   inside #view gets trapped by its transform animation on iOS.
+   left/right + auto margins center it without a transform. */
 .checkout-float {
-  position: fixed; left: 50%; transform: translateX(-50%);
+  position: fixed; left: 12px; right: 12px; margin: 0 auto;
+  max-width: 848px;
   bottom: calc(86px + env(safe-area-inset-bottom, 0px));
-  z-index: 45; width: min(848px, calc(100% - 24px));
+  z-index: 45;
 }
 .checkout-btn { box-shadow: 0 6px 0 #1A1A2E; }
 .checkout-warning {
