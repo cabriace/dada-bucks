@@ -16,7 +16,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Dada Bucks">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <link rel="stylesheet" href="css/style.css?v=20261214f">
+  <link rel="stylesheet" href="css/style.css?v=20261215a">
   <!-- Critical containment (inline, after stylesheet): if a phone holds a
        stale cached style.css, fresh HTML alone still keeps every card/row
        inside the screen. Mirrors css/style.css — keep in sync. -->
@@ -35,8 +35,11 @@
     .progress-mark.done{background:transparent;font-size:13px;line-height:15px;text-align:center}
     .price-pill{display:inline-block;margin-top:6px;background:#FFD200;border:3px solid #1A1A2E;border-radius:999px;box-shadow:0 3px 0 #1A1A2E;padding:2px 14px;font-size:24px;font-weight:900;line-height:1.25;white-space:nowrap}
     .shop-balance-row{display:flex;align-items:center;gap:10px;color:#fff;font-weight:800;font-size:17px;margin:0 0 16px}
-    .info-eye-btn{flex-shrink:0;width:36px;height:36px;border-radius:50%;background:#fff;border:3px solid #1A1A2E;box-shadow:0 3px 0 #1A1A2E;font-size:17px;line-height:1;cursor:pointer;padding:0}
-    .checkout-float{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(86px + env(safe-area-inset-bottom,0px));z-index:45;width:min(848px,calc(100% - 24px))}
+    .info-btn{flex-shrink:0;width:36px;height:36px;border-radius:50%;background:#fff;border:3px solid #1A1A2E;box-shadow:0 3px 0 #1A1A2E;cursor:pointer;padding:0;display:inline-flex;align-items:center;justify-content:center}
+    .info-i{font-family:Georgia,'Times New Roman',serif;font-style:italic;font-weight:700;font-size:21px;line-height:1;color:#1A1A2E}
+    .info-icon{width:64px;height:64px;margin:0 auto;border-radius:50%;background:#FFD200;border:3px solid #1A1A2E;box-shadow:0 4px 0 #1A1A2E;display:flex;align-items:center;justify-content:center}
+    .info-icon .info-i{font-size:38px}
+    .checkout-float{position:fixed;left:12px;right:12px;margin:0 auto;max-width:848px;bottom:calc(86px + env(safe-area-inset-bottom,0px));z-index:45}
     .checkout-warning{background:#fff;border:3px solid #1A1A2E;border-radius:14px;color:#dc2626;font-weight:800;text-align:center;padding:8px 12px;margin-bottom:10px}
     .checkout-spacer{height:104px}
   </style>
@@ -70,8 +73,8 @@
   <div id="toast-root"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js" integrity="sha384-52qrr4g2otI6DO3GY9aVkrMvpcIQmZsUFXzMF3SqV/x7cWDxfdXmNBaNj1lio1MV" crossorigin="anonymous"></script>
-  <script src="js/config.js?v=20261214f"></script>
-  <script src="js/store.js?v=20261214f"></script>
-  <script src="js/kid.js?v=20261214f"></script>
+  <script src="js/config.js?v=20261215a"></script>
+  <script src="js/store.js?v=20261215a"></script>
+  <script src="js/kid.js?v=20261215a"></script>
 </body>
 </html>
