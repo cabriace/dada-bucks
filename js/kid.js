@@ -73,20 +73,22 @@
     toast._t = setTimeout(function () { root.innerHTML = ''; }, 2800);
   }
 
-  /* ---------------------------------------------------- info eye 👁️ */
-  // Reusable "what does this do?" eye-in-a-circle button. Tapping it
-  // opens a short kid-friendly pop-up instead of wordy page text.
-  // Shop first (2026-12-14), then Ways to Earn on My Bucks; other
-  // pages can add infoEye(text) + wireInfoEyes(viewEl) as approved.
-  function infoEye(text, label) {
-    return '<button type="button" class="info-eye-btn" data-info-eye="' +
+  /* ------------------------------------------------- info button (i) */
+  // Reusable "what does this do?" circled-i information button.
+  // Tapping it opens a short kid-friendly pop-up instead of wordy
+  // page text. Shop first (2026-12-14), then Ways to Earn on
+  // My Bucks; other pages can add infoBtn(text) + wireInfoBtns(viewEl)
+  // as approved. (Mr Cesar meant an information "i", not an eyeball.)
+  function infoBtn(text, label) {
+    return '<button type="button" class="info-btn" data-info="' +
       esc(text) + '" aria-label="' + esc(label || 'What does this do?') +
-      '" title="What does this do?">👁️</button>';
+      '" title="What does this do?">' +
+      '<span class="info-i" aria-hidden="true">i</span></button>';
   }
-  function wireInfoEyes(root) {
-    root.querySelectorAll('[data-info-eye]').forEach(function (btn) {
+  function wireInfoBtns(root) {
+    root.querySelectorAll('[data-info]').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        openInfoModal(btn.getAttribute('data-info-eye'));
+        openInfoModal(btn.getAttribute('data-info'));
       });
     });
   }
@@ -96,7 +98,8 @@
     overlay.innerHTML =
       '<div class="decision-card info-card" role="dialog" aria-modal="true" ' +
         'aria-live="polite" aria-label="How it works">' +
-        '<div class="info-emoji" aria-hidden="true">👁️</div>' +
+        '<div class="info-icon" aria-hidden="true">' +
+          '<span class="info-i">i</span></div>' +
         '<p class="decision-msg" style="margin-top:8px;">' + esc(text) + '</p>' +
         '<button class="btn btn-primary btn-big decision-dismiss" type="button">Got it!</button>' +
       '</div>';
@@ -699,7 +702,8 @@
   }
 
   function render() {
-    if (!S) return;
+    if (!S) { removeCheckoutFloat(); return; }
+    if (activeTab !== 'shop') removeCheckoutFloat();
     syncGrownupLink();
     renderTabs();
     viewEl.classList.remove('animate-slide-in');
@@ -717,7 +721,7 @@
   function renderLearning(s) {
     viewEl.innerHTML =
       '<div class="card card-yellow" style="text-align:center; padding:36px 20px;">' +
-        '<img src="icons/buck.jpg?v=20261214f" alt="Buck the piggy-bank mascot" ' +
+        '<img src="icons/buck.jpg?v=20261215a" alt="Buck the piggy-bank mascot" ' +
           'style="width:150px; height:150px; object-fit:cover; border-radius:24px; ' +
           'border:3px solid #1A1A2E; box-shadow:0 4px 0 #1A1A2E;">' +
         '<div class="card-title" style="margin-top:12px;">🎓 Buck Education</div>' +
@@ -764,7 +768,7 @@
     var html = '<div class="card" style="margin-top:16px;">' +
       '<div style="display:flex; align-items:center; gap:8px; margin-bottom:12px;">' +
         '<div class="card-title">⭐ Ways to Earn</div>' +
-        infoEye('Do a job, tell a grown-up, and Bucks wait for your 9 PM payday.',
+        infoBtn('Do a job, tell a grown-up, and Bucks wait for your 9 PM payday.',
           'How Ways to Earn works') +
       '</div>' +
       '<div class="stack" style="gap:10px;">' + rows.join('') + '</div>';
@@ -821,7 +825,7 @@
         : '');
 
     wirePocketControls();
-    wireInfoEyes(viewEl);
+    wireInfoBtns(viewEl);
     var waysBtn = document.getElementById('ways-toggle');
     if (waysBtn) waysBtn.addEventListener('click', function () {
       waysExpanded = !waysExpanded;
@@ -948,10 +952,52 @@
     }
   }
 
+  /* ------------------------------------------- floating checkout */
+  // The Complete button lives as a direct <body> child, NOT inside
+  // #view: #view gets the slide-in transform animation and html/body
+  // clip horizontal overflow — on iOS Safari either can trap a
+  // position:fixed descendant so it scrolls with the page and parks
+  // on top of the last treat card (Mr Cesar's 2026-12-15 report).
+  // The tab bar works because it is already a body child; the
+  // checkout now is too. render() removes it off-Shop; renderShop
+  // re-syncs it (total/disabled/warning) on every render, so cart
+  // taps and realtime refreshes always show fresh numbers, and
+  // remove-first means re-renders never stack duplicates.
+  function removeCheckoutFloat() {
+    var el = document.getElementById('checkout-float');
+    if (el && el.parentNode) el.parentNode.removeChild(el);
+  }
+  function syncCheckoutFloat(s, total) {
+    removeCheckoutFloat();
+    if (activeTab !== 'shop' || !s || s.pendingRequest) return;
+    var el = document.createElement('div');
+    el.id = 'checkout-float';
+    el.className = 'checkout-float';
+    el.innerHTML =
+      (total > s.childBalance
+        ? '<div class="checkout-warning">That’s more Bucks than you have! Take something off.</div>'
+        : '') +
+      '<button class="btn btn-primary btn-big checkout-btn" id="btn-checkout" ' +
+        (total <= 0 || total > s.childBalance ? 'disabled' : '') +
+        '>Complete · ' + total + ' DB</button>';
+    document.body.appendChild(el);
+    var checkout = document.getElementById('btn-checkout');
+    if (checkout) checkout.addEventListener('click', async function () {
+      var lines = Object.keys(cart).map(function (id) { return { itemId: id, qty: cart[id] }; });
+      var r = await Store.createRequest(lines);
+      if (!r.ok) { toast(r.reason); return; }
+      cart = {};
+      removeCheckoutFloat();
+      toast('Request sent to the grown-ups! 📬');
+      refresh();
+    });
+  }
+
   /* --------------------------------------------------------------- SHOP */
   function renderShop(s) {
     // Balance is locked while a request is pending — show the waiting card.
     if (s.pendingRequest) {
+      removeCheckoutFloat();
       var lines = s.pendingRequest.lines.map(function (l) {
         return '<div class="chip"><span style="font-size:26px;">' + esc(l.icon) + '</span>' +
           '<div style="flex:1;"><strong>' + esc(l.name) + '</strong>' +
@@ -999,21 +1045,14 @@
       '<div class="shop-balance-row">' +
         '<span>Checking balance: <strong>' + s.childBalance + ' DB</strong>' +
         (multiPocket() ? ' · ' + esc(activePocketLabel()) : '') + '</span>' +
-        infoEye('You have ' + s.childBalance + ' Dada Bucks. Pick your treats, ' +
+        infoBtn('You have ' + s.childBalance + ' Dada Bucks. Pick your treats, ' +
           'then press Complete. A grown-up will approve it or deny it.',
           'How the Shop works') +
       '</div>' +
       '<div class="stack">' + cards + '</div>' +
-      '<div class="checkout-spacer" aria-hidden="true"></div>' +
-      '<div class="checkout-float">' +
-        (total > s.childBalance
-          ? '<div class="checkout-warning">That’s more Bucks than you have! Take something off.</div>'
-          : '') +
-        '<button class="btn btn-primary btn-big checkout-btn" id="btn-checkout" ' +
-          (total <= 0 || total > s.childBalance ? 'disabled' : '') +
-          '>Complete · ' + total + ' DB</button>' +
-      '</div>';
-    wireInfoEyes(viewEl);
+      '<div class="checkout-spacer" aria-hidden="true"></div>';
+    wireInfoBtns(viewEl);
+    syncCheckoutFloat(s, total);
 
     viewEl.querySelectorAll('[data-inc]').forEach(function (btn) {
       btn.addEventListener('click', function () {
@@ -1029,15 +1068,6 @@
         if (cart[id] === 0) delete cart[id];
         render();
       });
-    });
-    var checkout = document.getElementById('btn-checkout');
-    if (checkout) checkout.addEventListener('click', async function () {
-      var lines = Object.keys(cart).map(function (id) { return { itemId: id, qty: cart[id] }; });
-      var r = await Store.createRequest(lines);
-      if (!r.ok) { toast(r.reason); return; }
-      cart = {};
-      toast('Request sent to the grown-ups! 📬');
-      refresh();
     });
   }
 
@@ -1204,6 +1234,7 @@
     });
     var signOutBtn = document.getElementById('sign-out-bottom');
     if (signOutBtn) signOutBtn.addEventListener('click', async function () {
+      removeCheckoutFloat();
       await Store.signOut();
       window.location.replace('index.html');
     });
@@ -1284,6 +1315,7 @@
   }
 
   boot().catch(function (e) {
+    removeCheckoutFloat();
     var msg = (e && e.message) || 'Something went wrong.';
     // A lapsed/invalidated session surfaces as a raw database/auth
     // error here — translate it into plain guidance a kid (or the
