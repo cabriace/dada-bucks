@@ -1018,3 +1018,11 @@ input, select { font-family: inherit; }
 .editor-fields .input.num { width: 84px; }
 .editor-unit { width: 110px; text-align: center; }
 .editor-actions { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px; }
+
+/* Drag-and-drop task order (Dec 15) */
+.drag-handle { flex-shrink: 0; width: 40px; height: 44px; border: 3px solid #1A1A2E;
+  border-radius: 12px; background: #fff; font-size: 22px; font-weight: 900;
+  line-height: 1; cursor: grab; touch-action: none; -webkit-user-select: none;
+  user-select: none; box-shadow: 0 3px 0 #1A1A2E; }
+.drag-handle:active { cursor: grabbing; }
+.chip.editor-row.dragging { opacity: .65; outline: 3px dashed #7B61FF; }
