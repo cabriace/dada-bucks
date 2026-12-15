@@ -1198,7 +1198,9 @@
 
   async function fetchTasks(fid) {
     var res = await sb.from('tasks').select('*')
-      .eq('family_id', fid).eq('active', true).order('sort', { ascending: true });
+      .eq('family_id', fid).eq('active', true)
+      .order('sort', { ascending: true })
+      .order('created_at', { ascending: true });
     if (res.error) throw new Error(res.error.message);
     return res.data || [];
   }
@@ -1909,7 +1911,7 @@
       family_id: familyId(), name: name,
       icon: String(icon || '⭐').trim().slice(0, 16) || '⭐',
       payout: payout, daily_max: max,
-      sort: existing.length,
+      sort: existing.reduce(function (m, t) { return Math.max(m, (t.sort || 0) + 1); }, 0),
       created_by: ctx.profile ? ctx.profile.id : null
     });
     if (res.error) return fail(res.error.message);
@@ -2392,6 +2394,23 @@
     return { ok: true };
   }
 
+  // Drag-and-drop task order (Dec 15): admin-only, following the
+  // admin-set-it principle — co-parents see no handles and the RPC
+  // refuses them too. Order lives in tasks.sort (existing column);
+  // Earn, the editor and kid Ways to Earn all read it via fetchTasks.
+  async function reorderTasks(taskIds) {
+    if (!isAdminCtx()) return fail('Only the family admin can reorder tasks.');
+    var ids = (taskIds || []).filter(Boolean);
+    if (!ids.length) return { ok: true };
+    var rpc = await callRpc('dada_reorder_tasks',
+      { p_task_ids: ids, p_family_id: familyId() });
+    if (rpc.missing) return fail('Task reordering needs one small database update first — ' +
+      'run dada-bucks-repair-task-order.sql in the Supabase SQL Editor, then try again. ' +
+      'Nothing was changed.');
+    if (rpc.error) return fail(errMsg(rpc.error, 'Could not save the new task order.'));
+    return { ok: true };
+  }
+
   async function addSpendItem(name, icon, price, unit, maxQty) {
     if (!isParentCtx()) return fail('Only a grown-up can manage treats.');
     var rpc = await callRpc('dada_add_spend_item', famArgs({
@@ -2747,6 +2766,7 @@
     addTask: addTask,
     updateTask: updateTask,
     deleteTask: deleteTask,
+    reorderTasks: reorderTasks,
     addSpendItem: addSpendItem,
     updateSpendItem: updateSpendItem,
     deleteSpendItem: deleteSpendItem,
