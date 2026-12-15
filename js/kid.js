@@ -239,7 +239,7 @@
     var pocketLabel = decisionPocketLabel(req.familyId);
     var burst = approved
       ? '<div class="decision-burst" aria-hidden="true">' +
-          ['🎉', '⭐', '🪙', '🎊', '🌟', '🎉', '🪙', '⭐'].map(function (e, i) {
+          ['🎉', '⭐', '⭐', '🎊', '🌟', '🎉', '⭐', '⭐'].map(function (e, i) {
             return '<span style="left:' + (6 + i * 12) + '%; animation-delay:' +
               (i * 0.09) + 's;">' + e + '</span>';
           }).join('') + '</div>'
@@ -331,7 +331,7 @@
     var g = giftQueue.shift();
     var pocketLabel = decisionPocketLabel(g.familyId);
     var burst = '<div class="decision-burst" aria-hidden="true">' +
-      ['🎁', '⭐', '🪙', '🎉', '🌟', '🎁', '🪙', '⭐'].map(function (e, i) {
+      ['🎁', '⭐', '⭐', '🎉', '🌟', '🎁', '⭐', '⭐'].map(function (e, i) {
         return '<span style="left:' + (6 + i * 12) + '%; animation-delay:' +
           (i * 0.09) + 's;">' + e + '</span>';
       }).join('') + '</div>';
@@ -569,7 +569,7 @@
         '<button class="pocket-main" data-pocket="' + pk.familyId + '" ' +
           'aria-pressed="' + !!pk.selected + '" aria-label="Use the ' + esc(pk.label) + ' pocket">' +
           '<span class="pocket-label">🏠 ' + esc(pk.label) + (pk.selected ? ' ✓' : '') + '</span>' +
-          '<span class="pocket-balance">' + (pk.balance == null ? '…' : pk.balance) + ' DB</span>' +
+          '<span class="pocket-balance">' + (pk.balance == null ? '…' : '$' + pk.balance) + ' DB</span>' +
           '<span class="pocket-meta">🐷 Savings ' + (pk.savings == null ? '…' : pk.savings) +
             ' DB · Pending ' + (pk.pending == null ? '…' : pk.pending) + ' DB · Strikes ' + (pk.strikes == null ? '…' : pk.strikes) + '/' + Store.MAX_STRIKES + '</span>' +
         '</button>' +
@@ -731,7 +731,7 @@
       '<div class="card card-mint" style="margin-top:16px; text-align:center;">' +
         '<p style="margin:0 0 10px;">Soon you can watch short, fun lessons in Buck\'s Knowledge Vault with <strong>Buck</strong> 🐷 ' +
         'about needs vs wants, saving up, and earning Bucks.</p>' +
-        '<p style="margin:0;">Answer the questions at the end and <strong>earn Bucks for learning!</strong> 🪙</p>' +
+        '<p style="margin:0;">Answer the questions at the end and <strong>earn Bucks for learning!</strong></p>' +
         '<button class="btn" disabled style="margin-top:16px;">Coming soon!</button>' +
         '<p class="muted" style="margin:12px 0 0;">Check back soon!</p>' +
       '</div>';
@@ -793,24 +793,22 @@
         '<div class="avatar-big animate-bounce-soft">' + esc(s.child.avatar) + '</div>' +
         (showPockets() ? '<div class="pocket-banner">🏠 ' + esc(activePocketLabel()) + '</div>' : '') +
         '<div class="label">Hi ' + esc(s.child.name) + '! You have</div>' +
-        '<div class="balance-display animate-pop">' + s.childBalance + '</div>' +
+        '<div class="balance-display animate-pop">$' + s.childBalance + '</div>' +
         '<div class="card-title">Dada Bucks</div>' +
       '</div>' +
-      '<button class="card card-pink" id="go-savings" style="margin-top:16px; width:100%; text-align:left; cursor:pointer; font:inherit; color:inherit;">' +
-        '<div class="card-title">🐷 Savings</div>' +
-        '<div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-top:6px;">' +
-          '<span class="big-number" style="font-size:42px;">' + s.savings + ' DB</span>' +
-          '<span style="background:#B8FFC9; border:3px solid #1A1A2E; border-radius:999px; padding:4px 12px; font-weight:900; color:#15803d;">+' + s.savingsRate + ' DB every day 🌱</span>' +
-        '</div>' +
+      '<button class="card card-pink" id="go-savings" style="margin-top:16px; width:100%; text-align:center; cursor:pointer; font:inherit; color:inherit;">' +
+        '<div class="card-title card-title-center">🐷 Savings</div>' +
+        '<div class="big-number" style="font-size:42px; text-align:center; margin-top:6px;">$' + s.savings + ' DB</div>' +
+        '<div style="text-align:center; margin-top:8px;"><span style="display:inline-block; background:#B8FFC9; border:3px solid #1A1A2E; border-radius:999px; padding:4px 12px; font-weight:900; color:#15803d;">+$' + s.savingsRate + ' DB every day 🌱</span></div>' +
       '</button>' +
       strikesCard(s) +
       '<div class="card card-mint" style="margin-top:16px; text-align:center;">' +
         '<div class="label">Pending payday</div>' +
-        '<div class="big-number" style="font-size:44px;">' + (s.day.pending || 0) + ' DB</div>' +
+        '<div class="big-number" style="font-size:44px;">$' + (s.day.pending || 0) + ' DB</div>' +
         '<p class="muted" style="margin:6px 0 0;">' +
           (s.paydayReady
-            ? 'Earned today: ' + s.day.earnedToday + ' DB — pending Bucks land at <strong>9 PM</strong>! 🌙'
-            : 'Earned today: ' + s.day.earnedToday + ' DB. Great jobs add up!') +
+            ? 'Earned today: $' + s.day.earnedToday + ' DB — pending Bucks land at <strong>9 PM</strong>! 🌙'
+            : 'Earned today: $' + s.day.earnedToday + ' DB. Great jobs add up!') +
         '</p>' +
       '</div>' +
       waysToEarnHtml(s) +
@@ -818,7 +816,7 @@
         ? '<div class="card card-pink" style="margin-top:16px; text-align:center;">' +
             '<div style="font-size:36px;">📬</div>' +
             '<div class="card-title">Request sent!</div>' +
-            '<p class="muted">A grown-up is looking at your ' + s.pendingRequest.total + ' DB treat list.</p>' +
+            '<p class="muted">A grown-up is looking at your $' + s.pendingRequest.total + ' DB treat list.</p>' +
           '</div>'
         : '');
 
@@ -853,18 +851,18 @@
         '<span style="font-size:26px;">' + (reached ? '✅' : isNext ? '🎯' : '⭐') + '</span>' +
         '<div style="flex:1;"><strong' +
           (reached ? ' style="text-decoration:line-through; text-decoration-thickness:3px; text-decoration-color:#16a34a;"' : '') +
-          '>Save ' + (tier * 100) + ' DB</strong>' +
+          '>Save $' + (tier * 100) + ' DB</strong>' +
         '<div class="task-meta">earn ' + tier + ' extra Buck' + (tier > 1 ? 's' : '') + ' every day</div></div>' +
         (reached
           ? '<strong style="color:#15803d;">Completed!' + (isHere ? ' You’re here! 🎉' : ' 🌟') + '</strong>'
           : isNext
-            ? '<strong>' + toNext + ' DB to go!</strong>'
+            ? '<strong>$' + toNext + ' DB to go!</strong>'
             : '<span aria-hidden="true">🔒</span>') +
       '</div>';
     }
     if (s.savingsRate > 5) {
       ladder += '<div class="chip" style="background:#B8FFC9;"><span style="font-size:26px;">🚀</span>' +
-        '<div style="flex:1;"><strong style="text-decoration:line-through; text-decoration-thickness:3px; text-decoration-color:#16a34a;">Save ' + s.savings + ' DB</strong>' +
+        '<div style="flex:1;"><strong style="text-decoration:line-through; text-decoration-thickness:3px; text-decoration-color:#16a34a;">Save $' + s.savings + ' DB</strong>' +
         '<div class="task-meta">earning ' + s.savingsRate + ' extra Bucks every day — it keeps going up every 100!</div></div>' +
         '<strong style="color:#15803d;">Completed! You’re here! 🎉</strong></div>';
     }
@@ -892,10 +890,10 @@
           infoBtn('Pick how many Bucks, then deposit them into savings ' +
             'or withdraw them back to your checking Bucks to spend.',
             'How deposit and withdraw work') +
-          '<div class="card-title card-title-center">Deposit or Withdraw 🔀</div>' +
+          '<div class="card-title card-title-center">Deposit or Withdraw</div>' +
           '<div style="display:flex; align-items:center; justify-content:center; gap:14px; margin:14px 0;">' +
             '<button class="stepper-btn minus" id="amt-dec" ' + (saveAmt <= 5 ? 'disabled' : '') + ' aria-label="Less">−</button>' +
-            '<span class="big-number" style="font-size:40px; min-width:110px; text-align:center;">' + saveAmt + ' DB</span>' +
+            '<span class="big-number" style="font-size:40px; min-width:110px; text-align:center;">$' + saveAmt + ' DB</span>' +
             '<button class="stepper-btn" id="amt-inc" aria-label="More">+</button>' +
           '</div>' +
           '<div style="display:flex; gap:10px; flex-wrap:wrap;">' +
@@ -910,28 +908,28 @@
         '<div style="font-size:52px;" class="animate-bounce-soft">🐷</div>' +
         '<div class="label">My Savings' +
           (multiPocket() ? ' — ' + esc(activePocketLabel()) : '') + '</div>' +
-        '<div class="balance-display animate-pop">' + s.savings + '</div>' +
-        '<div class="card-title">Dada Bucks saved 🪙</div>' +
-        '<p class="muted" style="margin:8px 0 0;">Spend Bucks: <strong style="color:#1A1A2E;">' + s.childBalance + ' DB</strong></p>' +
+        '<div class="balance-display animate-pop">$' + s.savings + '</div>' +
+        '<div class="card-title">Dada Bucks saved</div>' +
+        '<p class="muted" style="margin:8px 0 0;">Spend Bucks: <strong style="color:#1A1A2E;">$' + s.childBalance + ' DB</strong></p>' +
       '</div>' +
       '<div class="card card-mint has-info" style="margin-top:16px;">' +
         infoBtn('Bucks in savings grow by themselves! Every full 100 DB ' +
           'saved earns +1 DB every day. Deposit moves Bucks from checking ' +
           'into savings. Withdraw moves them back to checking so you can ' +
           'spend them.', 'How Savings works') +
-        '<div class="card-title card-title-center">Savings grow: +1/day per 100</div>' +
-        '<div style="display:flex; justify-content:space-between; align-items:baseline; margin-top:14px;">' +
-          '<span class="label">You earn now</span>' +
-          '<span class="big-number" style="font-size:30px; color:#16a34a;">+' + s.savingsRate + ' DB / day</span>' +
+        '<div class="card-title card-title-center">Savings grow: +$1/day per $100</div>' +
+        '<div style="text-align:center; margin-top:8px;">' +
+          '<span class="label">You earn now </span>' +
+          '<span class="big-number" style="font-size:30px; color:#16a34a;">+$' + s.savingsRate + ' DB/day</span>' +
         '</div>' +
         '<div class="progress" style="margin-top:8px;"><div class="progress-fill" style="width:' + pct + '%;"></div></div>' +
-        '<p class="muted" style="margin:8px 0 0;">' +
+        '<p class="muted" style="margin:8px 0 0; text-align:center;">' +
           (s.savingsRate === 0
             ? 'Save ' + toNext + ' more Bucks to start earning!'
             : 'Save ' + toNext + ' more to earn ' + (s.savingsRate + 1) + ' a day!') +
         '</p>' +
         (s.interestEarned > 0
-          ? '<p style="font-weight:800; margin:12px 0 0;">🎉 Your savings have earned you ' + s.interestEarned + ' DB so far — free Bucks, just for being patient!</p>'
+          ? '<p style="font-weight:800; margin:12px 0 0;">🎉 Your savings have earned you $' + s.interestEarned + ' DB so far — free Bucks, just for being patient!</p>'
           : '') +
       '</div>' +
       mover +
@@ -987,7 +985,7 @@
         : '') +
       '<button class="btn btn-primary btn-big checkout-btn" id="btn-checkout" ' +
         (total <= 0 || total > s.childBalance ? 'disabled' : '') +
-        '>Complete · ' + total + ' DB</button>';
+        '>Complete · $' + total + ' DB</button>';
     document.body.appendChild(el);
     var checkout = document.getElementById('btn-checkout');
     if (checkout) checkout.addEventListener('click', async function () {
@@ -1017,7 +1015,7 @@
         '<div class="card card-pink" style="text-align:center;">' +
           '<div style="font-size:56px;" class="animate-wiggle">📬</div>' +
           '<div class="card-title">Waiting for a grown-up…</div>' +
-          '<p class="muted">You asked for treats worth ' + s.pendingRequest.total + ' DB.<br>' +
+          '<p class="muted">You asked for treats worth $' + s.pendingRequest.total + ' DB.<br>' +
           'Your Bucks are locked until a grown-up says yes or no.</p>' +
         '</div>' +
         '<div class="stack" style="gap:10px; margin-top:16px;">' + lines + '</div>';
@@ -1032,7 +1030,7 @@
         '<div class="shop-icon">' + esc(it.icon) + '</div>' +
         '<div class="shop-main">' +
           '<div class="shop-name">' + esc(it.name) + '</div>' +
-          '<div class="price-pill">' + it.price + ' DB</div>' +
+          '<div class="price-pill">$' + it.price + ' DB</div>' +
           ((it.unit || it.maxQty != null)
             ? '<div class="shop-meta">' +
               [it.unit ? esc(it.unit) : '', it.maxQty != null ? 'max ' + it.maxQty : '']
@@ -1055,7 +1053,7 @@
         '<h2 class="section-title" style="color:#fff; margin-bottom:6px; text-align:center;">Shop</h2>' +
         pocketBannerHtml() +
         '<div class="shop-balance-row" style="justify-content:center;">' +
-          '<span>Checking balance: <strong>' + s.childBalance + ' DB</strong>' +
+          '<span>Checking balance: <strong>$' + s.childBalance + ' DB</strong>' +
           (multiPocket() ? ' · ' + esc(activePocketLabel()) : '') + '</span>' +
         '</div>' +
       '</div>' +
@@ -1112,8 +1110,8 @@
         '<div class="avatar-big">' + esc(s.child.avatar) + '</div>' +
         '<div class="card-title card-title-center">' + esc(s.child.name) + '</div>' +
         '<div class="label" style="margin-top:6px;">My Bucks</div>' +
-        '<div class="big-number" style="font-size:48px;">' + s.childBalance + ' DB</div>' +
-        '<p class="muted" style="margin:4px 0 0;">🐷 In savings: <strong style="color:#1A1A2E;">' + s.savings + ' DB</strong></p>' +
+        '<div class="big-number" style="font-size:48px;">$' + s.childBalance + ' DB</div>' +
+        '<p class="muted" style="margin:4px 0 0;">🐷 In savings: <strong style="color:#1A1A2E;">$' + s.savings + ' DB</strong></p>' +
         (multiPocket() ? '<div class="pocket-banner" style="margin-top:10px;">🏠 ' + esc(activePocketLabel()) + ' pocket</div>' : '') +
       '</div>';
 
@@ -1354,7 +1352,7 @@
         (expired ? 'Your sign-in expired' : 'Hmm, that didn’t load') + '</div>' +
       '<p class="muted">' +
         (expired
-          ? 'Your sign-in expired on this device. Sign out below, then sign back in — your Bucks are safe! 🪙'
+          ? 'Your sign-in expired on this device. Sign out below, then sign back in — your Bucks are safe!'
           : esc(msg)) +
       '</p>' +
       '<button class="btn btn-primary" id="boot-retry" style="margin-top:8px;">Try again ↻</button>' +
