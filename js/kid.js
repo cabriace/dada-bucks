@@ -73,6 +73,48 @@
     toast._t = setTimeout(function () { root.innerHTML = ''; }, 2800);
   }
 
+  /* ---------------------------------------------------- info eye 👁️ */
+  // Reusable "what does this do?" eye-in-a-circle button. Tapping it
+  // opens a short kid-friendly pop-up instead of wordy page text.
+  // Shop is the first page using it (2026-12-14); other pages can add
+  // infoEye(text) + wireInfoEyes(viewEl) when Mr Cesar approves.
+  function infoEye(text, label) {
+    return '<button type="button" class="info-eye-btn" data-info-eye="' +
+      esc(text) + '" aria-label="' + esc(label || 'What does this do?') +
+      '" title="What does this do?">👁️</button>';
+  }
+  function wireInfoEyes(root) {
+    root.querySelectorAll('[data-info-eye]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        openInfoModal(btn.getAttribute('data-info-eye'));
+      });
+    });
+  }
+  function openInfoModal(text) {
+    var overlay = document.createElement('div');
+    overlay.className = 'decision-overlay info-overlay';
+    overlay.innerHTML =
+      '<div class="decision-card info-card" role="dialog" aria-modal="true" ' +
+        'aria-live="polite" aria-label="How it works">' +
+        '<div class="info-emoji" aria-hidden="true">👁️</div>' +
+        '<p class="decision-msg" style="margin-top:8px;">' + esc(text) + '</p>' +
+        '<button class="btn btn-primary btn-big decision-dismiss" type="button">Got it!</button>' +
+      '</div>';
+    function dismiss() {
+      document.removeEventListener('keydown', onKey);
+      if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+    }
+    function onKey(e) { if (e.key === 'Escape') dismiss(); }
+    overlay.addEventListener('click', function (e) {
+      if (e.target === overlay) dismiss();
+    });
+    overlay.querySelector('.decision-dismiss').addEventListener('click', dismiss);
+    document.addEventListener('keydown', onKey);
+    document.body.appendChild(overlay);
+    var btn = overlay.querySelector('.decision-dismiss');
+    if (btn && btn.focus) btn.focus();
+  }
+
   /* ------------------------------------------- request decision pop-up */
   // When a grown-up approves/denies a spend request, a big friendly
   // pop-up lands on the kid's screen right away (realtime refresh ->
@@ -675,7 +717,7 @@
   function renderLearning(s) {
     viewEl.innerHTML =
       '<div class="card card-yellow" style="text-align:center; padding:36px 20px;">' +
-        '<img src="icons/buck.jpg?v=20261214d" alt="Buck the piggy-bank mascot" ' +
+        '<img src="icons/buck.jpg?v=20261214e" alt="Buck the piggy-bank mascot" ' +
           'style="width:150px; height:150px; object-fit:cover; border-radius:24px; ' +
           'border:3px solid #1A1A2E; box-shadow:0 4px 0 #1A1A2E;">' +
         '<div class="card-title" style="margin-top:12px;">🎓 Buck Education</div>' +
@@ -936,7 +978,12 @@
         '<div class="shop-icon">' + esc(it.icon) + '</div>' +
         '<div class="shop-main">' +
           '<div class="shop-name">' + esc(it.name) + '</div>' +
-          '<div class="shop-meta">' + it.price + ' DB · ' + esc(it.unit) + (it.maxQty != null ? ' · max ' + it.maxQty : '') + '</div>' +
+          '<div class="price-pill">' + it.price + ' DB</div>' +
+          ((it.unit || it.maxQty != null)
+            ? '<div class="shop-meta">' +
+              [it.unit ? esc(it.unit) : '', it.maxQty != null ? 'max ' + it.maxQty : '']
+                .filter(Boolean).join(' · ') + '</div>'
+            : '') +
         '</div>' +
         '<div class="task-actions">' +
           '<button class="stepper-btn minus" data-dec="' + it.id + '" ' + (qty <= 0 ? 'disabled' : '') + ' aria-label="One less">−</button>' +
@@ -949,18 +996,24 @@
     viewEl.innerHTML =
       '<h2 class="section-title" style="color:#fff; margin-bottom:6px;">Shop</h2>' +
       pocketBannerHtml() +
-      '<p class="white-text" style="font-weight:700; margin:0 0 16px;">You have <strong>' + s.childBalance + ' DB</strong>' +
-      (multiPocket() ? ' in your <strong>' + esc(activePocketLabel()) + '</strong> pocket' : '') +
-      '. Pick your treats, then tap Complete — a grown-up checks every request!</p>' +
+      '<div class="shop-balance-row">' +
+        '<span>Checking balance: <strong>' + s.childBalance + ' DB</strong>' +
+        (multiPocket() ? ' · ' + esc(activePocketLabel()) : '') + '</span>' +
+        infoEye('You have ' + s.childBalance + ' Dada Bucks. Pick your treats, ' +
+          'then press Complete. A grown-up will approve it or deny it.',
+          'How the Shop works') +
+      '</div>' +
       '<div class="stack">' + cards + '</div>' +
-      '<div class="card card-yellow" style="margin-top:16px;">' +
-        '<div style="display:flex; justify-content:space-between; align-items:center;">' +
-          '<span class="label">Your total</span>' +
-          '<span class="big-number" style="font-size:32px;">' + total + ' DB</span>' +
-        '</div>' +
-        (total > s.childBalance ? '<p style="font-weight:800; color:#dc2626; margin:8px 0 0;">That’s more Bucks than you have! Take something off.</p>' : '') +
-        '<button class="btn btn-primary btn-big" id="btn-checkout" style="margin-top:12px;" ' + (total <= 0 || total > s.childBalance ? 'disabled' : '') + '>Complete ✅</button>' +
+      '<div class="checkout-spacer" aria-hidden="true"></div>' +
+      '<div class="checkout-float">' +
+        (total > s.childBalance
+          ? '<div class="checkout-warning">That’s more Bucks than you have! Take something off.</div>'
+          : '') +
+        '<button class="btn btn-primary btn-big checkout-btn" id="btn-checkout" ' +
+          (total <= 0 || total > s.childBalance ? 'disabled' : '') +
+          '>Complete · ' + total + ' DB</button>' +
       '</div>';
+    wireInfoEyes(viewEl);
 
     viewEl.querySelectorAll('[data-inc]').forEach(function (btn) {
       btn.addEventListener('click', function () {
