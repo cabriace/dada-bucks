@@ -944,13 +944,21 @@ input, select { font-family: inherit; }
   color: #fff; font-weight: 800; font-size: 17px; margin: 0 0 16px;
 }
 .shop-balance-row strong { font-size: 20px; }
+/* Circled-i always top-right corner of its card/section
+   (Mr Cesar, 2026-12-15): wrapper is .has-info (position:relative),
+   titles centered with side padding so they never collide. */
+.has-info { position: relative; }
+.card-title-center { text-align: center; padding: 0 44px; }
+.shop-head { padding: 0 44px; }
 .info-btn {
-  flex-shrink: 0; width: 36px; height: 36px; border-radius: 50%;
+  position: absolute; top: 12px; right: 12px; z-index: 2;
+  width: 36px; height: 36px; border-radius: 50%;
   background: #fff; border: 3px solid #1A1A2E; box-shadow: 0 3px 0 #1A1A2E;
   cursor: pointer; padding: 0;
   display: inline-flex; align-items: center; justify-content: center;
   touch-action: manipulation; -webkit-tap-highlight-color: transparent;
 }
+.shop-head .info-btn { top: 0; right: 0; }
 .info-btn:active { transform: translateY(2px); box-shadow: 0 1px 0 #1A1A2E; }
 /* The information "i": serif italic, like the classic ⓘ glyph but
    drawn with text so it renders identically on iOS. */
