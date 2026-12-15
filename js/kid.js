@@ -77,8 +77,8 @@
   // Reusable "what does this do?" circled-i information button.
   // Tapping it opens a short kid-friendly pop-up instead of wordy
   // page text. Shop first (2026-12-14), then Ways to Earn on
-  // My Bucks; other pages can add infoBtn(text) + wireInfoBtns(viewEl)
-  // as approved. (Mr Cesar meant an information "i", not an eyeball.)
+  // My Bucks, then Savings + Me (2026-12-15, Mr Cesar approved the
+  // pattern). (He meant an information "i", not an eyeball.)
   function infoBtn(text, label) {
     return '<button type="button" class="info-btn" data-info="' +
       esc(text) + '" aria-label="' + esc(label || 'What does this do?') +
@@ -721,7 +721,7 @@
   function renderLearning(s) {
     viewEl.innerHTML =
       '<div class="card card-yellow" style="text-align:center; padding:36px 20px;">' +
-        '<img src="icons/buck.jpg?v=20261215a" alt="Buck the piggy-bank mascot" ' +
+        '<img src="icons/buck.jpg?v=20261215b" alt="Buck the piggy-bank mascot" ' +
           'style="width:150px; height:150px; object-fit:cover; border-radius:24px; ' +
           'border:3px solid #1A1A2E; box-shadow:0 4px 0 #1A1A2E;">' +
         '<div class="card-title" style="margin-top:12px;">🎓 Buck Education</div>' +
@@ -872,11 +872,16 @@
     }
     var achievements =
       '<div class="card" style="margin-top:16px;">' +
-        '<div class="card-title">🏆 Savings Achievements</div>' +
+        '<div style="display:flex; align-items:center; gap:8px;">' +
+          '<div class="card-title">🏆 Savings Achievements</div>' +
+          infoBtn('Save enough Bucks to finish an achievement and it gets ' +
+            'checked off! Bigger savings earn more Bucks every day.',
+            'How Savings Achievements work') +
+        '</div>' +
         '<p class="muted" style="margin:6px 0 0;">' +
           (completedCount >= 5
             ? 'You completed them all — amazing saving! 🎉'
-            : completedCount + ' of 5 completed. Finish one and it gets checked off! ✅') +
+            : completedCount + ' of 5 completed') +
         '</p>' +
         '<div class="stack" style="gap:10px; margin-top:14px;">' + ladder + '</div>' +
       '</div>';
@@ -888,8 +893,12 @@
           '<p class="muted">Your Bucks are waiting on a grown-up’s answer to your spend request. You can move Bucks again after that.</p>' +
         '</div>'
       : '<div class="card" style="margin-top:16px;">' +
-          '<div class="card-title">Deposit or Withdraw 🔀</div>' +
-          '<p class="muted">Pick how many Bucks, then deposit them into savings or withdraw them back to your spend Bucks.</p>' +
+          '<div style="display:flex; align-items:center; gap:8px;">' +
+            '<div class="card-title">Deposit or Withdraw 🔀</div>' +
+            infoBtn('Pick how many Bucks, then deposit them into savings ' +
+              'or withdraw them back to your checking Bucks to spend.',
+              'How deposit and withdraw work') +
+          '</div>' +
           '<div style="display:flex; align-items:center; justify-content:center; gap:14px; margin:14px 0;">' +
             '<button class="stepper-btn minus" id="amt-dec" ' + (saveAmt <= 5 ? 'disabled' : '') + ' aria-label="Less">−</button>' +
             '<span class="big-number" style="font-size:40px; min-width:110px; text-align:center;">' + saveAmt + ' DB</span>' +
@@ -905,8 +914,14 @@
       pocketBannerHtml() +
       '<div class="card card-yellow" style="text-align:center;">' +
         '<div style="font-size:52px;" class="animate-bounce-soft">🐷</div>' +
-        '<div class="label">My Savings' +
-          (multiPocket() ? ' — ' + esc(activePocketLabel()) : '') + '</div>' +
+        '<div style="display:flex; align-items:center; justify-content:center; gap:8px;">' +
+          '<div class="label">My Savings' +
+            (multiPocket() ? ' — ' + esc(activePocketLabel()) : '') + '</div>' +
+          infoBtn('Bucks in savings grow by themselves! Every full 100 DB ' +
+            'saved earns +1 DB every day. Deposit moves Bucks from checking ' +
+            'into savings. Withdraw moves them back to checking so you can ' +
+            'spend them.', 'How Savings works') +
+        '</div>' +
         '<div class="balance-display animate-pop">' + s.savings + '</div>' +
         '<div class="card-title">Dada Bucks saved 🪙</div>' +
         '<p class="muted" style="margin:8px 0 0;">Spend Bucks: <strong style="color:#1A1A2E;">' + s.childBalance + ' DB</strong></p>' +
@@ -930,6 +945,7 @@
       mover +
       achievements;
 
+    wireInfoBtns(viewEl);
     if (!s.pendingRequest) {
       var dec = document.getElementById('amt-dec');
       var inc = document.getElementById('amt-inc');
@@ -1095,7 +1111,14 @@
     var headerCard =
       '<div class="card card-cyan" style="text-align:center;">' +
         '<div class="avatar-big">' + esc(s.child.avatar) + '</div>' +
-        '<div class="card-title">' + esc(s.child.name) + '</div>' +
+        '<div style="display:flex; align-items:center; justify-content:center; gap:8px;">' +
+          '<div class="card-title">' + esc(s.child.name) + '</div>' +
+          infoBtn('This is your page! My Profile changes your name and ' +
+            'picture. My Account is for your email and password — ask a ' +
+            'grown-up to help. My History shows Bucks you earned and ' +
+            'spent. My Pockets are your Bucks at each house.',
+            'How the Me page works') +
+        '</div>' +
         '<div class="label" style="margin-top:6px;">My Bucks</div>' +
         '<div class="big-number" style="font-size:48px;">' + s.childBalance + ' DB</div>' +
         '<p class="muted" style="margin:4px 0 0;">🐷 In savings: <strong style="color:#1A1A2E;">' + s.savings + ' DB</strong></p>' +
@@ -1114,14 +1137,19 @@
 
     var accountCard =
       '<div class="card" data-settings-section="account-security">' +
-        '<div class="card-title">My account 🔑</div>' +
+        '<div style="display:flex; align-items:center; gap:8px;">' +
+          '<div class="card-title">My account 🔑</div>' +
+          infoBtn('Ask a grown-up to help change your email or password. ' +
+            'If you change your email, confirmation links get emailed, and ' +
+            'the address only changes once they are clicked.',
+            'How My Account works') +
+        '</div>' +
         '<div class="label" style="margin-top:12px;">My email</div>' +
         '<p style="font-weight:800; margin:4px 0 0;">' + esc((CTX.user && CTX.user.email) || '') + '</p>' +
         '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:10px;">' +
           '<input class="input" id="me-email" type="email" placeholder="New email address" autocomplete="email" style="flex:1; min-width:190px;">' +
           '<button class="btn" id="me-email-save">Change email</button>' +
         '</div>' +
-        '<p class="muted" style="margin:8px 0 0;">Ask a grown-up to help — confirmation link(s) get emailed, and the address only changes once they are clicked.</p>' +
         '<div class="label" style="margin-top:18px;">My password</div>' +
         '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:8px;">' +
           '<input class="input" id="me-pass1" type="password" placeholder="New password (' + Store.PASSWORD_MIN + '+ characters)" autocomplete="new-password" style="flex:1; min-width:150px;">' +
@@ -1132,10 +1160,16 @@
 
     var historyCard =
       '<div class="card">' +
-        '<div class="card-title">My history 📜' +
-          (multiPocket() ? ' — ' + esc(activePocketLabel()) : '') + '</div>' +
-        (multiPocket() ? '<p class="muted" style="margin:6px 0 0;">Only your ' +
-          esc(activePocketLabel()) + ' pocket. Tap the other pocket on My Bucks to see its history.</p>' : '') +
+        '<div style="display:flex; align-items:center; gap:8px;">' +
+          '<div class="card-title">My history 📜' +
+            (multiPocket() ? ' — ' + esc(activePocketLabel()) : '') + '</div>' +
+          infoBtn(multiPocket()
+            ? 'This shows Bucks you earned and spent in your ' +
+              activePocketLabel() + ' pocket. Tap the other pocket on ' +
+              'My Bucks to see its history.'
+            : 'This shows Bucks you earned and spent.',
+            'How My History works') +
+        '</div>' +
         '<div style="margin-top:12px;">' + txListHtml(s.transactions) + '</div>' +
       '</div>';
 
@@ -1167,14 +1201,20 @@
       }).join('');
       familiesCard =
         '<div class="card">' +
-          '<div class="card-title">My pockets 🏠</div>' +
-          '<p class="muted" style="margin:6px 0 0;">Each house has its own pocket of Bucks. ' +
-          'Tap a pocket on My Bucks to use it.</p>' +
+          '<div style="display:flex; align-items:center; gap:8px;">' +
+            '<div class="card-title">My pockets 🏠</div>' +
+            infoBtn('Each house has its own pocket of Bucks. Tap a pocket ' +
+              'on My Bucks to use it. Leaving a pocket sends its Bucks ' +
+              'back to that house.', 'How My Pockets work') +
+          '</div>' +
           '<div class="stack" style="gap:10px; margin-top:12px;">' + pocketRows + '</div>' +
           pocketEditFormHtml() +
-          '<div class="label" style="margin-top:18px;">Join another family</div>' +
-          '<p class="muted" style="margin:6px 0 0;">Ask a grown-up there for their family linking code and type it here. ' +
-          'They have to say yes first — then your new pocket opens up!</p>' +
+          '<div style="display:flex; align-items:center; gap:8px; margin-top:18px;">' +
+            '<div class="label">Join another family</div>' +
+            infoBtn('Ask a grown-up there for their family linking code ' +
+              'and type it here. They have to say yes first — then your ' +
+              'new pocket opens up!', 'How joining a family works') +
+          '</div>' +
           '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:10px;">' +
             '<input class="input" id="me-join-code" maxlength="8" autocomplete="off" ' +
               'placeholder="Family linking code" style="flex:1; min-width:170px; text-transform:uppercase;">' +
@@ -1219,6 +1259,7 @@
         '<p style="text-align:center; margin:28px 0 8px;"><button class="btn" id="sign-out-bottom">Sign out</button></p>';
     }
 
+    wireInfoBtns(viewEl);
     viewEl.querySelectorAll('[data-me-page]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         mePage = btn.getAttribute('data-me-page');
