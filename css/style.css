@@ -934,3 +934,40 @@ input, select { font-family: inherit; }
 .progress-marks { display: flex; flex-wrap: wrap; gap: 3px; max-width: 100%; margin-top: 4px; }
 .progress-mark { flex: 0 0 auto; width: 15px; height: 15px; border-radius: 3px; background: #E3E3EC; }
 .progress-mark.done { background: transparent; font-size: 13px; line-height: 15px; text-align: center; }
+
+/* ------------------------------------------------ kid Shop redesign */
+/* Big price pill, quiet meta, eye info button, floating checkout
+   hovering just above the bottom tab bar (2026-12-14). */
+.shop-balance-row {
+  display: flex; align-items: center; gap: 10px;
+  color: #fff; font-weight: 800; font-size: 17px; margin: 0 0 16px;
+}
+.shop-balance-row strong { font-size: 20px; }
+.info-eye-btn {
+  flex-shrink: 0; width: 36px; height: 36px; border-radius: 50%;
+  background: #fff; border: 3px solid #1A1A2E; box-shadow: 0 3px 0 #1A1A2E;
+  font-size: 17px; line-height: 1; cursor: pointer; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+}
+.info-eye-btn:active { transform: translateY(2px); box-shadow: 0 1px 0 #1A1A2E; }
+.info-emoji { font-size: 54px; line-height: 1.15; }
+.price-pill {
+  display: inline-block; margin-top: 6px;
+  background: #FFD200; border: 3px solid #1A1A2E; border-radius: 999px;
+  box-shadow: 0 3px 0 #1A1A2E; padding: 2px 14px;
+  font-size: 24px; font-weight: 900; line-height: 1.25; white-space: nowrap;
+}
+.shop-card .shop-meta { margin-top: 6px; }
+.checkout-float {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(86px + env(safe-area-inset-bottom, 0px));
+  z-index: 45; width: min(848px, calc(100% - 24px));
+}
+.checkout-btn { box-shadow: 0 6px 0 #1A1A2E; }
+.checkout-warning {
+  background: #fff; border: 3px solid #1A1A2E; border-radius: 14px;
+  box-shadow: 0 3px 0 #1A1A2E; color: #dc2626; font-weight: 800;
+  text-align: center; padding: 8px 12px; margin-bottom: 10px;
+}
+.checkout-spacer { height: 104px; }
