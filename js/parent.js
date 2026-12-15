@@ -422,7 +422,7 @@
     var pendingCard = first
       ? '<div class="card card-pink"><div class="label">Waiting for you</div>' +
         '<div class="card-title">' + PENDING.length + (PENDING.length === 1 ? ' spend request' : ' spend requests') + '</div>' +
-        '<p class="muted">' + esc(first.childAvatar) + ' ' + esc(first.childName) + ' wants to spend ' + first.total + ' DB.</p>' +
+        '<p class="muted">' + esc(first.childAvatar) + ' ' + esc(first.childName) + ' wants to spend $' + first.total + ' DB.</p>' +
         '<button class="btn btn-primary" id="go-requests">Review →</button></div>'
       : '<div class="card"><div class="label">Spend requests</div>' +
         '<div class="card-title">All caught up ✅</div>' +
@@ -433,20 +433,20 @@
       banner +
       '<div class="grid">' +
         '<div class="card card-cream">' +
-          '<div class="label">Vault · max ' + S.vaultCap + '</div>' +
-          '<div class="big-number" style="font-size:56px;">' + S.vault + ' <span style="font-size:22px;">DB</span></div>' +
+          '<div class="label">Vault · max $' + S.vaultCap + '</div>' +
+          '<div class="big-number" style="font-size:56px;">$' + S.vault + ' <span style="font-size:22px;">DB</span></div>' +
           '<div class="progress" style="margin-top:10px;"><div class="progress-fill" style="width:' + (S.vault / S.vaultCap * 100) + '%;"></div></div>' +
         '</div>' +
         '<div class="card card-cyan">' +
           '<div class="label">' + esc(S.child.avatar) + ' ' + esc(S.child.name) + '’s Bucks</div>' +
-          '<div class="big-number" style="font-size:56px;">' + S.childBalance + ' <span style="font-size:22px;">DB</span></div>' +
-          '<p class="muted" style="margin:8px 0 0;">Earned today: <strong style="color:#1A1A2E;">' + S.day.earnedToday + ' DB</strong></p>' +
+          '<div class="big-number" style="font-size:56px;">$' + S.childBalance + ' <span style="font-size:22px;">DB</span></div>' +
+          '<p class="muted" style="margin:8px 0 0;">Earned today: <strong style="color:#1A1A2E;">$' + S.day.earnedToday + ' DB</strong></p>' +
           (S.paydayReady
             ? '<p class="muted" style="margin:4px 0 0;">💸 Pending payday: <strong style="color:#1A1A2E;">' +
-              S.day.pending + ' DB</strong> — pays at 9 PM</p>'
+              '$' + S.day.pending + ' DB</strong> — pays at 9 PM</p>'
             : '<p class="muted" style="margin:4px 0 0;">💸 9 PM Payday needs the small database update (see Earn tab).</p>') +
-          '<p class="muted" style="margin:4px 0 0;">🐷 Savings: <strong style="color:#1A1A2E;">' + S.savings + ' DB</strong>' +
-            (S.savingsRate > 0 ? ' — growing +' + S.savingsRate + ' DB/day' : '') + '</p>' +
+          '<p class="muted" style="margin:4px 0 0;">🐷 Savings: <strong style="color:#1A1A2E;">$' + S.savings + ' DB</strong>' +
+            (S.savingsRate > 0 ? ' — growing +$' + S.savingsRate + ' DB/day' : '') + '</p>' +
         '</div>' +
       '</div>' +
       '<div class="stack" style="margin-top:16px;">' +
@@ -521,8 +521,8 @@
     var paydayCard = S.paydayReady
       ? '<div class="card card-yellow" style="margin-bottom:16px;">' +
           '<div class="label">💸 Pending payday — ' + esc(S.child.name) + '</div>' +
-          '<div class="big-number" style="font-size:40px;">' + S.day.pending + ' <span style="font-size:20px;">DB</span></div>' +
-          '<p class="muted" style="margin:4px 0 0;">Earned today: ' + S.day.earnedToday +
+          '<div class="big-number" style="font-size:40px;">$' + S.day.pending + ' <span style="font-size:20px;">DB</span></div>' +
+          '<p class="muted" style="margin:4px 0 0;">Earned today: $' + S.day.earnedToday +
           ' DB. Pending Bucks land in ' + esc(S.child.name) + '’s balance at <strong>9 PM</strong> as one Payday transaction.</p>' +
         '</div>'
       : '<div class="card card-pink" style="margin-bottom:16px;"><strong>💸 9 PM Payday is almost ready</strong>' +
@@ -532,7 +532,7 @@
         '<div class="label">🎁 Gift Bucks</div>' +
         '<p class="muted" style="margin:6px 0 12px;">Send ' + esc(S.child.name) +
         ' Bucks right now — birthday, cash Bucks, just because. Comes out of the vault (' +
-        S.vault + ' DB) and lands in their balance instantly.</p>' +
+        '$' + S.vault + ' DB) and lands in their balance instantly.</p>' +
         '<div style="display:flex; gap:10px; flex-wrap:wrap; align-items:end;">' +
           '<label style="flex:0 1 130px;">Amount (DB)' +
             '<input id="gift-amount" type="number" inputmode="numeric" min="1" max="100000" step="1" placeholder="20" style="width:100%;"></label>' +
@@ -595,7 +595,7 @@
       '<div class="stack" style="gap:10px;">' + lines + '</div>' +
       '<div style="display:flex; justify-content:space-between; align-items:center; margin-top:16px;">' +
         '<span class="label">Total</span>' +
-        '<span class="big-number" style="font-size:32px;">' + req.total + ' DB</span>' +
+        '<span class="big-number" style="font-size:32px;">$' + req.total + ' DB</span>' +
       '</div>' +
       '<p class="muted">Approving sends these Bucks back to the vault.</p>' +
       '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:8px;">' +
@@ -623,7 +623,7 @@
     viewEl.querySelectorAll('[data-approve]').forEach(function (btn) {
       btn.addEventListener('click', async function () {
         var r = await Store.approveRequest(btn.getAttribute('data-approve'));
-        toast(r.ok ? 'Approved! ' + r.total + ' DB back in the vault. 🪙' : r.reason);
+        toast(r.ok ? 'Approved! ' + r.total + ' DB back in the vault.' : r.reason);
         refresh();
       });
     });
@@ -1081,7 +1081,7 @@
         'Vault, tasks, treats and history open up once a child is linked.</p></div>') +
       '<div class="hub-list">' +
         hubRow('vault', '🏦', '', 'Vault &amp; Rules',
-          S ? 'Max ' + S.vaultCap + ' DB · ' + S.vault + ' in the vault' : noChildSub, 0, !S) +
+          S ? 'Max $' + S.vaultCap + ' DB · $' + S.vault + ' in the vault' : noChildSub, 0, !S) +
         hubRow('tasks', '⭐', 'hub-icon-yellow', 'Tasks &amp; Payouts',
           S ? S.tasks.length + ' tasks for ' + esc(S.child.name) : noChildSub, 0, !S) +
         hubRow('treats', '🍬', 'hub-icon-cyan', 'Edit Treats',
