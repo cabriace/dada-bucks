@@ -138,6 +138,56 @@
     toast._t = setTimeout(function () { root.innerHTML = ''; }, 2600);
   }
 
+  /* ------------------------------------------------- info button (i) */
+  // Same circled-i pattern as the kid pages (Dec 15): explanations
+  // live behind a top-right i pop-up so grown-up pages stay simple.
+  // Settings deliberately does NOT use this (Mr Cesar: keep as is).
+  function infoBtn(text, label) {
+    return '<button type="button" class="info-btn" data-info="' +
+      esc(text) + '" aria-label="' + esc(label || 'How does this work?') +
+      '" title="How does this work?">' +
+      '<span class="info-i" aria-hidden="true">i</span></button>';
+  }
+  function wireInfoBtns(root) {
+    root.querySelectorAll('[data-info]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        openInfoModal(btn.getAttribute('data-info'));
+      });
+    });
+  }
+  function openInfoModal(text) {
+    var overlay = document.createElement('div');
+    overlay.className = 'decision-overlay info-overlay';
+    overlay.innerHTML =
+      '<div class="decision-card info-card" role="dialog" aria-modal="true" ' +
+        'aria-live="polite" aria-label="How it works">' +
+        '<div class="info-icon" aria-hidden="true">' +
+          '<span class="info-i">i</span></div>' +
+        '<p class="decision-msg" style="margin-top:8px;">' + esc(text) + '</p>' +
+        '<button class="btn btn-primary btn-big decision-dismiss" type="button">Got it!</button>' +
+      '</div>';
+    function dismiss() {
+      document.removeEventListener('keydown', onKey);
+      if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+    }
+    function onKey(e) { if (e.key === 'Escape') dismiss(); }
+    overlay.addEventListener('click', function (e) {
+      if (e.target === overlay) dismiss();
+    });
+    overlay.querySelector('.decision-dismiss').addEventListener('click', dismiss);
+    document.addEventListener('keydown', onKey);
+    document.body.appendChild(overlay);
+    var btn = overlay.querySelector('.decision-dismiss');
+    if (btn && btn.focus) btn.focus();
+  }
+  // Centered page title with the i in the top-right corner.
+  function pageHead(title, info, marginBottom) {
+    return '<div class="page-head has-info" style="margin-bottom:' +
+      (marginBottom == null ? 16 : marginBottom) + 'px;">' +
+      infoBtn(info, 'How the ' + title + ' page works') +
+      '<h2 class="section-title" style="color:#fff; margin:0;">' + title + '</h2></div>';
+  }
+
   // Reset strikes (Home + Settings buttons share this): confirm, then
   // restore any forfeited pending back into pending payday (Dec 14).
   async function confirmResetStrikes() {
@@ -367,44 +417,50 @@
   // Placeholder (Dec 12): tab is live, lessons are not built yet.
   function renderLearning() {
     viewEl.innerHTML =
-      '<div class="card card-yellow" style="text-align:center; padding:36px 20px;">' +
+      '<div class="card card-yellow has-info" style="text-align:center; padding:36px 20px;">' +
+        infoBtn('Each lesson ends with a few quick questions. Finishing one ' +
+          'is planned to earn 20 DB automatically, with badges and seasons ' +
+          'to collect along the way.', 'How Buck Education will work') +
         '<img src="icons/buck.jpg?v=20261215c" alt="Buck the piggy-bank mascot" ' +
           'style="width:120px; height:120px; object-fit:cover; border-radius:24px; ' +
           'border:3px solid #1A1A2E; box-shadow:0 4px 0 #1A1A2E;">' +
-        '<div class="card-title" style="margin-top:12px;">🎓 Buck Education</div>' +
+        '<div class="card-title card-title-center" style="margin-top:12px;">🎓 Buck Education</div>' +
         '<p class="muted">🚧 Under Construction 🚧</p>' +
         '<p style="margin:0;">Learning is coming to Dada Bucks — Buck is getting the lessons ready!</p>' +
       '</div>' +
-      '<div class="card" style="margin-top:16px;">' +
-        '<p style="margin:0 0 10px;">Buck Education is short, fun lessons for kids (Buck\'s Knowledge Vault), starring <strong>Buck</strong> the piggy-bank mascot 🐷 — ' +
+      '<div class="card" style="margin-top:16px; text-align:center;">' +
+        '<p style="margin:0 0 10px;">Short, fun lessons for kids (Buck\'s Knowledge Vault), starring <strong>Buck</strong> the piggy-bank mascot 🐷 — ' +
         'needs vs wants, first things first, saving for a goal, how interest grows, ' +
         'earning takes work, budgeting, smart shopping, and giving.</p>' +
-        '<p style="margin:0 0 10px;">Each lesson ends with a few quick questions. ' +
-        'Finishing one is planned to earn <strong>20 DB</strong> automatically, ' +
-        'with badges and seasons to collect along the way. 🏆</p>' +
         '<p class="muted" style="margin:0;">We are building it out now — check back soon!</p>' +
         '<button class="btn" disabled style="margin-top:16px;">Coming soon</button>' +
       '</div>';
+    wireInfoBtns(viewEl);
   }
 
   function noChildYet() {
-    return '<div class="card card-cream" style="text-align:center; padding:36px 20px;">' +
+    return '<div class="card card-cream has-info" style="text-align:center; padding:36px 20px;">' +
+      infoBtn('Share your family linking code with your child. They sign ' +
+        'up with it, you say yes in Settings, and their Bucks appear here.',
+        'How to link a child') +
       '<div style="font-size:52px;">🧒</div>' +
-      '<div class="card-title">No kids linked yet</div>' +
-      '<p class="muted">Share your family linking code — <strong style="color:#1A1A2E;">' +
+      '<div class="card-title card-title-center">No kids linked yet</div>' +
+      '<p class="muted">Family linking code<br><strong style="color:#1A1A2E; font-size:20px;">' +
       esc((CTX.family && CTX.family.linking_code) || '••••••••') +
-      '</strong> — with your child. They sign up with it, you say yes in Settings, and their Bucks appear here.</p></div>';
+      '</strong></p></div>';
   }
 
   function linksBanner() {
     if (!LINKS.length) return '';
-    return '<div class="card card-pink" style="margin-bottom:16px;">' +
-      '<div class="label">Waiting for you</div>' +
-      '<div class="card-title">' + LINKS.length + (LINKS.length === 1 ? ' person wants' : ' people want') + ' to join!</div>' +
+    return '<div class="card card-pink has-info" style="margin-bottom:16px; text-align:center;">' +
+      infoBtn('They signed up with your family linking code. Review them ' +
+        'in Settings and say yes or no — nothing is shared until you approve.',
+        'About join requests') +
+      '<div class="label" style="text-align:center; padding:0 44px;">Waiting for you</div>' +
+      '<div class="card-title card-title-center">' + LINKS.length + (LINKS.length === 1 ? ' person wants' : ' people want') + ' to join!</div>' +
       '<p class="muted">' + LINKS.map(function (c) {
         return esc((c.display_name || 'Someone') + (c.role === 'coparent' ? ' (co-parent)' : ' (child)'));
-      }).join(', ') +
-      ' signed up with your linking code. Say yes (or no) in Settings.</p>' +
+      }).join(', ') + '</p>' +
       '<button class="btn btn-primary" id="go-links">Review →</button></div>';
   }
 
@@ -412,33 +468,54 @@
   function renderHome() {
     var banner = linksBanner();
     if (!S) {
-      viewEl.innerHTML = '<h2 class="section-title" style="color:#fff; margin-bottom:16px;">Today</h2>' +
+      viewEl.innerHTML = pageHead('Today',
+        'Your family at a glance: the vault, your child\'s Bucks, ' +
+        'strikes, and anything waiting for you.') +
         banner + noChildYet();
       wireBanner();
+      wireInfoBtns(viewEl);
       return;
     }
 
     var first = PENDING[0];
     var pendingCard = first
-      ? '<div class="card card-pink"><div class="label">Waiting for you</div>' +
-        '<div class="card-title">' + PENDING.length + (PENDING.length === 1 ? ' spend request' : ' spend requests') + '</div>' +
+      ? '<div class="card card-pink has-info" style="text-align:center;">' +
+        infoBtn('Your child picked treats in the Shop and is waiting for ' +
+          'your answer. Approve or deny it on the Requests tab.',
+          'About spend requests') +
+        '<div class="label" style="text-align:center; padding:0 44px;">Waiting for you</div>' +
+        '<div class="card-title card-title-center">' + PENDING.length + (PENDING.length === 1 ? ' spend request' : ' spend requests') + '</div>' +
         '<p class="muted">' + esc(first.childAvatar) + ' ' + esc(first.childName) + ' wants to spend $' + first.total + ' DB.</p>' +
         '<button class="btn btn-primary" id="go-requests">Review →</button></div>'
-      : '<div class="card"><div class="label">Spend requests</div>' +
-        '<div class="card-title">All caught up ✅</div>' +
+      : '<div class="card has-info" style="text-align:center;">' +
+        infoBtn('When your child asks to spend Bucks in the Shop, the ' +
+          'request waits here and on the Requests tab for your answer.',
+          'About spend requests') +
+        '<div class="label" style="text-align:center; padding:0 44px;">Spend requests</div>' +
+        '<div class="card-title card-title-center">All caught up ✅</div>' +
         '<p class="muted">No requests waiting.</p></div>';
 
     viewEl.innerHTML =
-      '<h2 class="section-title" style="color:#fff; margin-bottom:16px;">Today</h2>' +
+      pageHead('Today',
+        'Your family at a glance: the vault, your child\'s Bucks, ' +
+        'strikes, and anything waiting for you.') +
       banner +
       '<div class="grid">' +
-        '<div class="card card-cream">' +
-          '<div class="label">Vault · max $' + S.vaultCap + '</div>' +
+        '<div class="card card-cream has-info" style="text-align:center;">' +
+          infoBtn('The vault holds every Buck not in a child\'s balance or ' +
+            'savings. Earnings and gifts come out of it; approved spending ' +
+            'goes back in. The max is the family cap — the total Bucks ' +
+            'that exist. Change it in Settings → Vault & Rules.',
+            'About the vault') +
+          '<div class="label" style="text-align:center; padding:0 44px;">Vault · max $' + S.vaultCap + '</div>' +
           '<div class="big-number" style="font-size:56px;">$' + S.vault + ' <span style="font-size:22px;">DB</span></div>' +
           '<div class="progress" style="margin-top:10px;"><div class="progress-fill" style="width:' + (S.vault / S.vaultCap * 100) + '%;"></div></div>' +
         '</div>' +
-        '<div class="card card-cyan">' +
-          '<div class="label">' + esc(S.child.avatar) + ' ' + esc(S.child.name) + '’s Bucks</div>' +
+        '<div class="card card-cyan has-info" style="text-align:center;">' +
+          infoBtn('Checking is spendable in the Shop. Earned Bucks wait ' +
+            'as pending payday and land at 9 PM. Savings grow +$1 DB/day ' +
+            'for every full $100 saved.', 'About these balances') +
+          '<div class="label" style="text-align:center; padding:0 44px;">' + esc(S.child.avatar) + ' ' + esc(S.child.name) + '’s Bucks</div>' +
           '<div class="big-number" style="font-size:56px;">$' + S.childBalance + ' <span style="font-size:22px;">DB</span></div>' +
           '<p class="muted" style="margin:8px 0 0;">Earned today: <strong style="color:#1A1A2E;">$' + S.day.earnedToday + ' DB</strong></p>' +
           (S.paydayReady
@@ -450,9 +527,13 @@
         '</div>' +
       '</div>' +
       '<div class="stack" style="margin-top:16px;">' +
-        '<div class="card">' +
-          '<div class="label">Strikes today — ' + esc(S.child.name) + '</div>' +
-          '<div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin-top:8px;">' +
+        '<div class="card has-info" style="text-align:center;">' +
+          infoBtn('Three strikes in a day forfeits that day\'s pending ' +
+            'payday and pauses earning. Resetting strikes restores the ' +
+            'forfeited Bucks. Strikes and job counts reset at midnight.',
+            'How strikes work') +
+          '<div class="label" style="text-align:center; padding:0 44px;">Strikes today — ' + esc(S.child.name) + '</div>' +
+          '<div style="display:flex; align-items:center; justify-content:center; gap:16px; flex-wrap:wrap; margin-top:8px;">' +
             strikeBadges(S.day.strikes) +
             '<span class="muted">' + S.day.strikes + ' of ' + Store.MAX_STRIKES + '</span>' +
           '</div>' +
@@ -460,8 +541,8 @@
             ? '<p style="font-weight:800; color:#dc2626; margin:12px 0 0;">Strike 3 — today’s pending payday was forfeited and earning is paused. Reset strikes to restore the forfeited Bucks and start fresh.</p>'
             : (S.day.forfeitedAmount > 0
               ? '<p style="font-weight:800; color:#dc2626; margin:12px 0 0;">' + S.day.forfeitedAmount + ' DB of today’s pending payday is still forfeited. Tap Reset strikes to restore it.</p>'
-              : '<p class="muted" style="margin:12px 0 0;">Careful: strike 3 forfeits today’s pending payday.</p>')) +
-          '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:14px;">' +
+              : '')) +
+          '<div style="display:flex; gap:10px; flex-wrap:wrap; justify-content:center; margin-top:14px;">' +
             '<button class="btn btn-coral" id="btn-strike" ' + (S.day.strikes >= Store.MAX_STRIKES ? 'disabled' : '') + '>Add a strike</button>' +
             '<button class="btn" id="btn-strike-reset">Reset strikes</button>' +
           '</div>' +
@@ -470,6 +551,7 @@
       '</div>';
 
     wireBanner();
+    wireInfoBtns(viewEl);
     document.getElementById('btn-strike').addEventListener('click', async function () {
       var r = await Store.addStrike(currentChildId());
       if (!r.ok) { toast(r.reason); return; }
@@ -495,7 +577,10 @@
   /* ------------------------------------------------------------- EARN */
   function renderEarn() {
     if (!S) {
-      viewEl.innerHTML = '<h2 class="section-title" style="color:#fff; margin-bottom:16px;">Earn 🌟</h2>' + noChildYet();
+      viewEl.innerHTML = pageHead('Earn 🌟',
+        'Tap + when your child finishes a job. Bucks wait as pending, ' +
+        'then pay at 9 PM.') + noChildYet();
+      wireInfoBtns(viewEl);
       return;
     }
     var paused = S.day.forfeited || S.day.strikes >= Store.MAX_STRIKES;
@@ -519,20 +604,25 @@
     }).join('');
 
     var paydayCard = S.paydayReady
-      ? '<div class="card card-yellow" style="margin-bottom:16px;">' +
-          '<div class="label">💸 Pending payday — ' + esc(S.child.name) + '</div>' +
+      ? '<div class="card card-yellow has-info" style="margin-bottom:16px; text-align:center;">' +
+          infoBtn('Bucks earned today wait here, then land in ' +
+            esc(S.child.name) + '’s balance at 9 PM as one Payday ' +
+            'transaction. Undoing a job before 9 PM shrinks this amount.',
+            'How pending payday works') +
+          '<div class="label" style="text-align:center; padding:0 44px;">💸 Pending payday — ' + esc(S.child.name) + '</div>' +
           '<div class="big-number" style="font-size:40px;">$' + S.day.pending + ' <span style="font-size:20px;">DB</span></div>' +
-          '<p class="muted" style="margin:4px 0 0;">Earned today: $' + S.day.earnedToday +
-          ' DB. Pending Bucks land in ' + esc(S.child.name) + '’s balance at <strong>9 PM</strong> as one Payday transaction.</p>' +
+          '<p class="muted" style="margin:4px 0 0;">Earned today: $' + S.day.earnedToday + ' DB</p>' +
         '</div>'
-      : '<div class="card card-pink" style="margin-bottom:16px;"><strong>💸 9 PM Payday is almost ready</strong>' +
+      : '<div class="card card-pink" style="margin-bottom:16px; text-align:center;"><strong>💸 9 PM Payday is almost ready</strong>' +
         '<p class="muted" style="margin:6px 0 0;">' + esc(Store.PAYDAY_PENDING) + '</p></div>';
     var giftCard =
-      '<div class="card card-mint" style="margin-top:16px;">' +
-        '<div class="label">🎁 Gift Bucks</div>' +
-        '<p class="muted" style="margin:6px 0 12px;">Send ' + esc(S.child.name) +
-        ' Bucks right now — birthday, cash Bucks, just because. Comes out of the vault (' +
-        '$' + S.vault + ' DB) and lands in their balance instantly.</p>' +
+      '<div class="card card-mint has-info" style="margin-top:16px;">' +
+        infoBtn('Send Bucks right now — birthday, physical cash Bucks, ' +
+          'just because. It comes out of the vault and lands in their ' +
+          'balance instantly as its own transaction, separate from payday.',
+          'How Gift Bucks works') +
+        '<div class="card-title card-title-center">🎁 Gift Bucks</div>' +
+        '<p class="muted" style="margin:6px 0 12px; text-align:center;">Vault: $' + S.vault + ' DB</p>' +
         '<div style="display:flex; gap:10px; flex-wrap:wrap; align-items:end;">' +
           '<label style="flex:0 1 130px;">Amount (DB)' +
             '<input id="gift-amount" type="number" inputmode="numeric" min="1" max="100000" step="1" placeholder="20" style="width:100%;"></label>' +
@@ -543,11 +633,15 @@
       '</div>';
 
     viewEl.innerHTML =
-      '<h2 class="section-title" style="color:#fff; margin-bottom:6px;">Earn 🌟</h2>' +
-      '<p class="white-text" style="font-weight:700; margin:0 0 16px;">Tap + when ' + esc(S.child.name) + ' finishes a job. Bucks wait as pending, then pay at 9 PM.</p>' +
+      pageHead('Earn 🌟',
+        'Tap + when ' + esc(S.child.name) + ' finishes a job — Bucks wait ' +
+        'as pending, then pay at 9 PM. Tap − to undo. Each job has a ' +
+        'daily max, and counts reset at midnight. Three strikes forfeits ' +
+        'today\'s pending payday and pauses earning.') +
       paydayCard +
-      (paused ? '<div class="card card-pink" style="margin-bottom:16px;"><strong>⏸️ Earning is paused</strong> — 3 strikes today. Reset strikes on the Home tab to start again.</div>' : '') +
+      (paused ? '<div class="card card-pink" style="margin-bottom:16px; text-align:center;"><strong>⏸️ Earning is paused</strong> — 3 strikes today. Reset strikes on the Home tab to start again.</div>' : '') +
       '<div class="stack">' + cards + '</div>' + giftCard;
+    wireInfoBtns(viewEl);
 
     document.getElementById('btn-gift').addEventListener('click', async function () {
       var amount = Math.floor(Number(document.getElementById('gift-amount').value) || 0);
@@ -589,15 +683,17 @@
         '<strong>' + l.lineTotal + ' DB</strong></div>';
     }).join('');
 
-    return '<div class="card card-cream">' +
-      '<div class="label">' + esc(req.childAvatar) + ' ' + esc(req.childName) + ' would like…</div>' +
-      '<p class="muted" style="margin:4px 0 14px;">Asked ' + fmtTime(req.createdAt) + '</p>' +
+    return '<div class="card card-cream has-info">' +
+      infoBtn('Approving sends these Bucks back to the vault and your ' +
+        'child gets the treats. Denying moves no Bucks — they stay in ' +
+        'their balance to try again later.', 'Approve or deny?') +
+      '<div class="label" style="text-align:center; padding:0 44px;">' + esc(req.childAvatar) + ' ' + esc(req.childName) + ' would like…</div>' +
+      '<p class="muted" style="margin:4px 0 14px; text-align:center;">Asked ' + fmtTime(req.createdAt) + '</p>' +
       '<div class="stack" style="gap:10px;">' + lines + '</div>' +
       '<div style="display:flex; justify-content:space-between; align-items:center; margin-top:16px;">' +
         '<span class="label">Total</span>' +
         '<span class="big-number" style="font-size:32px;">$' + req.total + ' DB</span>' +
       '</div>' +
-      '<p class="muted">Approving sends these Bucks back to the vault.</p>' +
       '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:8px;">' +
         '<button class="btn btn-success btn-big" data-approve="' + req.id + '" style="flex:1;">✅ Approve</button>' +
         '<button class="btn btn-danger btn-big" data-deny="' + req.id + '" style="flex:1;">❌ Deny</button>' +
@@ -608,17 +704,24 @@
   function renderRequests() {
     if (!PENDING.length) {
       viewEl.innerHTML =
-        '<h2 class="section-title" style="color:#fff; margin-bottom:16px;">Requests 📬</h2>' +
+        pageHead('Requests 📬',
+          'When your child asks to spend Bucks in the Shop, the request ' +
+          'shows up here. Approve and the Bucks go back to the vault; ' +
+          'deny and no Bucks move.') +
         '<div class="card" style="text-align:center; padding:36px 20px;">' +
           '<div style="font-size:52px;">📭</div>' +
-          '<div class="card-title">Nothing waiting</div>' +
-          '<p class="muted">When a child asks to spend Bucks, the request shows up here.</p>' +
+          '<div class="card-title card-title-center">Nothing waiting</div>' +
         '</div>';
+      wireInfoBtns(viewEl);
       return;
     }
     viewEl.innerHTML =
-      '<h2 class="section-title" style="color:#fff; margin-bottom:16px;">Requests 📬</h2>' +
+      pageHead('Requests 📬',
+        'Your child picked these treats in the Shop. Approve and the ' +
+        'Bucks go back to the vault; deny and no Bucks move — they stay ' +
+        'in their balance.') +
       '<div class="stack">' + PENDING.map(requestCard).join('') + '</div>';
+    wireInfoBtns(viewEl);
 
     viewEl.querySelectorAll('[data-approve]').forEach(function (btn) {
       btn.addEventListener('click', async function () {
