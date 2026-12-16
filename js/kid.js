@@ -610,7 +610,7 @@
         link = document.createElement('a');
         link.id = 'grownup-view-link';
         link.className = 'btn btn-small header-link';
-        link.href = 'parent.html';
+        link.href = 'parent';
         link.textContent = '🧑 Grown-up';
         link.setAttribute('aria-label', 'Grown-up view');
         link.title = 'Grown-up view';
@@ -731,7 +731,7 @@
         CTX = r.context;
         cart = {};
         editingPocketId = null;
-        if (!hasActiveChild()) { window.location.replace('index.html'); return; }
+        if (!hasActiveChild()) { window.location.replace('./'); return; }
         toast(r.wasPending ? 'Request cancelled.' : 'Pocket closed. 👋');
         refresh();
       });
@@ -748,7 +748,7 @@
       // (a pending pocket approved, a label renamed on another device).
       var fresh = await Store.loadContext({ view: 'child' });
       if (fresh) CTX = fresh;
-      if (!hasActiveChild()) { window.location.replace('index.html'); return; }
+      if (!hasActiveChild()) { window.location.replace('./'); return; }
       if (lastFamilyId && lastFamilyId !== CTX.activeFamilyId) cart = {};
       lastFamilyId = CTX.activeFamilyId;
       if (showPockets()) await Store.loadPockets();
@@ -810,7 +810,7 @@
   function renderLearning(s) {
     viewEl.innerHTML =
       '<div class="card card-yellow" style="text-align:center; padding:36px 20px;">' +
-        '<img src="icons/buck.jpg?v=20261216f" alt="Buck the piggy-bank mascot" ' +
+        '<img src="icons/buck.jpg?v=20261216g" alt="Buck the piggy-bank mascot" ' +
           'style="width:150px; height:150px; object-fit:cover; border-radius:24px; ' +
           'border:3px solid #12315E; box-shadow:0 4px 0 #12315E;">' +
         '<div class="card-title" style="margin-top:12px;">🎓 Buck Education</div>' +
@@ -1361,7 +1361,7 @@
     if (signOutBtn) signOutBtn.addEventListener('click', async function () {
       removeCheckoutFloat();
       await Store.signOut();
-      window.location.replace('index.html');
+      window.location.replace('./');
     });
 
     wireTxToggle(s.transactions);
@@ -1422,12 +1422,12 @@
     // tab can invalidate it); only a truly signed-out kid bounces.
     var session = Store.ensureSession
       ? await Store.ensureSession() : await Store.getSession();
-    if (!session) { window.location.replace('index.html'); return; }
+    if (!session) { window.location.replace('./'); return; }
     CTX = await Store.loadContext({ view: 'child' });
-    if (!CTX || !CTX.profile) { window.location.replace('index.html'); return; }
+    if (!CTX || !CTX.profile) { window.location.replace('./'); return; }
     // Post-migration: any active child membership opens this page
     // (index.html routes grown-up-only / pending people elsewhere).
-    if (!hasActiveChild()) { window.location.replace('index.html'); return; }
+    if (!hasActiveChild()) { window.location.replace('./'); return; }
 
     document.getElementById('whoami').textContent =
       (CTX.profile.avatar || '😀') + ' ' + (CTX.profile.display_name || 'Kid');
@@ -1469,7 +1469,7 @@
     var out = document.getElementById('boot-sign-out');
     if (out) out.addEventListener('click', async function () {
       try { await Store.signOut(); } catch (err) {}
-      window.location.replace('index.html');
+      window.location.replace('./');
     });
   });
 })();
