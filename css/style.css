@@ -10,9 +10,9 @@
  *     (cards 0 8px 0, buttons 0 5px 0, chips 0 3px 0)
  *   - Hover lifts (translateY(-2px)); press pushes down (translateY(3–4px))
  *     and the shadow shrinks — tactile, toy-like
- *   - Golden 5-bill primary #FFB020; bill tints: cream #FFF3D6,
- *     teal 10-bill #CDEEE7, coral 1-bill #FFD9D2, blue #CFE4FF,
- *     coral #DE4A38 (strikes + badges)
+ *   - Golden 5-bill primary #FFAA00; bill tints: cream #FFE9B8,
+ *     teal 10-bill #9FE8D8, coral 1-bill #FFBFAE, blue #A9D1FF,
+ *     coral #E63E2A (strikes + badges)
  */
 
 @import url('https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800;900&display=swap');
@@ -25,7 +25,8 @@ html { scroll-behavior: smooth; max-width: 100%; overflow-x: clip; }
 body {
   margin: 0;
   min-height: 100vh;
-  background: #2E6FDB;
+  background: linear-gradient(180deg, #2E7CF6 0%, #2E6FDB 45%, #1D5FD1 100%);
+  background-attachment: fixed;
   font-family: 'Nunito', system-ui, sans-serif;
   color: #12315E;
   -webkit-font-smoothing: antialiased;
@@ -81,11 +82,11 @@ input, select { font-family: inherit; }
   display: inline-block;
   flex-shrink: 0;
   white-space: nowrap;
-  background: #FFB020;
+  background: #FFAA00;
   border: 3px solid #12315E;
   border-radius: 14px;
   padding: 4px 14px;
-  box-shadow: 0 4px 0 #12315E;
+  box-shadow: 0 4px 0 #E63E2A, 0 7px 0 #12315E;
   font-weight: 900;
   font-size: 20px;
   color: #12315E;
@@ -116,11 +117,17 @@ input, select { font-family: inherit; }
   padding: 20px;
   transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
-.card-cream { background: #FFF3D6; }
-.card-mint  { background: #CDEEE7; }
-.card-pink  { background: #FFD9D2; }
-.card-cyan  { background: #CFE4FF; }
-.card-yellow { background: #FFB020; }
+.card-cream { background: #FFE9B8; }
+.card-mint  { background: #9FE8D8; }
+.card-pink  { background: #FFBFAE; }
+.card-cyan  { background: #A9D1FF; }
+.card-yellow { background: #FFAA00; }
+/* Vibrancy pass (2026-12-16): savings = solid 10-bill teal-green,
+   pending payday = light 5-bill gold, coral accents from the 1-bill. */
+.card-savings { background: linear-gradient(160deg, #1AC8A8 0%, #0E9F8A 100%); color: #063F36; }
+.card-savings .label, .card-savings .muted { color: #075E50; }
+.card-payday { background: linear-gradient(160deg, #FFE29A 0%, #FFD166 100%); }
+.card-strikes { background: #FFD9CF; border-color: #E63E2A; box-shadow: 0 8px 0 #E63E2A; }
 
 .grid {
   display: grid;
@@ -197,10 +204,10 @@ input, select { font-family: inherit; }
 .btn:hover { transform: translateY(-2px); box-shadow: 0 7px 0 #12315E; }
 .btn:active { transform: translateY(3px); box-shadow: 0 2px 0 #12315E; }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; transform: none; box-shadow: 0 5px 0 #12315E; }
-.btn-primary { background: #FFB020; }
-.btn-success { background: #CDEEE7; }
-.btn-danger  { background: #FFD9D2; }
-.btn-coral   { background: #DE4A38; color: #fff; }
+.btn-primary { background: #FFAA00; }
+.btn-success { background: #9FE8D8; }
+.btn-danger  { background: #FFBFAE; }
+.btn-coral   { background: #E63E2A; color: #fff; }
 .btn-big     { padding: 18px 28px; font-size: 19px; border-radius: 18px; width: 100%; }
 .btn-small   { padding: 7px 14px; font-size: 12px; box-shadow: 0 4px 0 #12315E; }
 .btn-small:active { transform: translateY(2px); box-shadow: 0 2px 0 #12315E; }
@@ -221,7 +228,7 @@ input, select { font-family: inherit; }
   flex-shrink: 0;
   border-radius: 50%;
   border: 3px solid #12315E;
-  background: #FFB020;
+  background: #FFAA00;
   box-shadow: 0 5px 0 #12315E;
   font-size: 30px;
   font-weight: 900;
@@ -251,7 +258,7 @@ input, select { font-family: inherit; }
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
-.tab.active { background: #FFB020; box-shadow: 0 4px 0 #12315E; }
+.tab.active { background: #FFAA00; box-shadow: 0 4px 0 #12315E; }
 .tabs {
   display: flex;
   flex-wrap: wrap;
@@ -276,7 +283,7 @@ input, select { font-family: inherit; }
   -webkit-tap-highlight-color: transparent;
 }
 .tabs .tab:hover { transform: translateY(-2px); }
-.tabs .tab.active { background: #FFB020; box-shadow: 0 4px 0 #12315E; }
+.tabs .tab.active { background: #FFAA00; box-shadow: 0 4px 0 #12315E; }
 
 /* ------------------------------------------------------- bottom tab bar */
 /* Mobile-app style: fixed to the bottom, always reachable (like the
@@ -328,7 +335,7 @@ input, select { font-family: inherit; }
 .tabbar .tab:hover { transform: translateY(-2px); }
 .tabbar .tab:active { transform: translateY(1px); }
 .tabbar .tab.active {
-  background: #FFB020;
+  background: #FFAA00;
   color: #12315E;
   border-color: #12315E;
   box-shadow: 0 3px 0 #12315E;
@@ -339,7 +346,7 @@ input, select { font-family: inherit; }
   top: 1px; right: max(6px, calc(50% - 34px));
   min-width: 24px; height: 24px;
   padding: 0 6px;
-  background: #DE4A38;
+  background: #E63E2A;
   color: #fff;
   font-size: 12px;
   font-weight: 900;
@@ -354,7 +361,7 @@ input, select { font-family: inherit; }
   align-items: center;
   justify-content: center;
   width: 76px; height: 76px;
-  background: #FFB020;
+  background: #FFAA00;
   border: 3px solid #12315E;
   border-radius: 50%;
   box-shadow: 0 5px 0 #12315E;
@@ -380,7 +387,7 @@ input, select { font-family: inherit; }
   transition: all 0.3s ease;
 }
 .strike-badge.filled {
-  background: #DE4A38;
+  background: #E63E2A;
   color: #fff;
   box-shadow: 0 3px 0 #12315E;
   animation: strikePulse 0.5s ease;
@@ -401,7 +408,7 @@ input, select { font-family: inherit; }
 }
 .progress-fill {
   height: 100%;
-  background: #FFB020;
+  background: #FFAA00;
   border-radius: 6px;
   transition: width 0.5s ease;
 }
@@ -414,7 +421,7 @@ input, select { font-family: inherit; }
   border: 2px solid #12315E;
   background: #fff;
 }
-.dot.filled { background: #FFB020; }
+.dot.filled { background: #FFAA00; }
 
 /* ----------------------------------------------------------------- chips */
 .chip {
@@ -473,26 +480,26 @@ input, select { font-family: inherit; }
   transition: background 0.12s ease;
 }
 .hub-row:last-child { border-bottom: none; }
-.hub-row:hover { background: #FFF3D6; }
-.hub-row:active { background: #FFB020; }
+.hub-row:hover { background: #FFE9B8; }
+.hub-row:active { background: #FFAA00; }
 .hub-row:disabled { opacity: 0.5; cursor: not-allowed; }
 .hub-row:disabled:hover, .hub-row:disabled:active { background: #fff; }
-.hub-row-danger { background: #FFD9D2; }
-.hub-row-danger:hover { background: #FFD9D2; filter: brightness(1.04); }
+.hub-row-danger { background: #FFBFAE; }
+.hub-row-danger:hover { background: #FFBFAE; filter: brightness(1.04); }
 .hub-row-icon {
   flex-shrink: 0;
   width: 46px; height: 46px;
   display: flex; align-items: center; justify-content: center;
   font-size: 24px;
-  background: #FFF3D6;
+  background: #FFE9B8;
   border: 3px solid #12315E;
   border-radius: 14px;
   box-shadow: 0 3px 0 #12315E;
 }
-.hub-icon-cyan { background: #CFE4FF; }
-.hub-icon-mint { background: #CDEEE7; }
-.hub-icon-pink { background: #FFD9D2; }
-.hub-icon-yellow { background: #FFB020; }
+.hub-icon-cyan { background: #A9D1FF; }
+.hub-icon-mint { background: #9FE8D8; }
+.hub-icon-pink { background: #FFBFAE; }
+.hub-icon-yellow { background: #FFAA00; }
 .hub-row-main { flex: 1; min-width: 0; }
 .hub-row-label { display: block; line-height: 1.2; }
 .hub-row-sub {
@@ -514,7 +521,7 @@ input, select { font-family: inherit; }
   flex-shrink: 0;
   min-width: 28px; height: 28px;
   padding: 0 8px;
-  background: #DE4A38;
+  background: #E63E2A;
   color: #fff;
   font-size: 14px;
   font-weight: 900;
@@ -567,7 +574,7 @@ input, select { font-family: inherit; }
   font-size: 12px;
   font-weight: 900;
   color: #12315E;
-  background: #FFF3D6;
+  background: #FFE9B8;
   border: 2px solid #12315E;
   border-radius: 999px;
   white-space: nowrap;
@@ -778,19 +785,19 @@ input, select { font-family: inherit; }
   position: relative;
   flex: 1 1 200px;
   min-width: 160px;
-  background: #CFE4FF;
+  background: #A9D1FF;
   border: 3px solid #12315E;
   border-radius: 24px;
   box-shadow: 0 8px 0 #12315E;
   padding: 16px;
   transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
-.pocket-card:nth-child(2n) { background: #CDEEE7; }
+.pocket-card:nth-child(2n) { background: #9FE8D8; }
 .pocket-card.selected {
-  background: #FFB020;
+  background: #FFAA00;
   box-shadow: 0 8px 0 #12315E, 0 0 0 4px #2E6FDB;
 }
-.pocket-card.pocket-waiting { background: #FFD9D2; }
+.pocket-card.pocket-waiting { background: #FFBFAE; }
 .pocket-main {
   display: block;
   width: 100%;
@@ -841,7 +848,7 @@ input, select { font-family: inherit; }
 /* Selected-pocket label banner on Shop / Savings / Me. */
 .pocket-banner {
   display: inline-block;
-  background: #FFB020;
+  background: #FFAA00;
   border: 3px solid #12315E;
   border-radius: 999px;
   box-shadow: 0 4px 0 #12315E;
@@ -877,8 +884,8 @@ input, select { font-family: inherit; }
   padding: 30px 24px 24px;
   animation: pop 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
 }
-.decision-approved { background: #FFF3D6; }
-.decision-denied { background: #CFE4FF; }
+.decision-approved { background: #FFE9B8; }
+.decision-denied { background: #A9D1FF; }
 .decision-emoji { font-size: 76px; line-height: 1.15; }
 .decision-approved .decision-emoji { animation: bounceSoft 1.6s ease-in-out infinite; }
 .decision-title {
@@ -974,14 +981,14 @@ input, select { font-family: inherit; }
 }
 .info-icon {
   width: 64px; height: 64px; margin: 0 auto; border-radius: 50%;
-  background: #FFB020; border: 3px solid #12315E;
+  background: #FFAA00; border: 3px solid #12315E;
   box-shadow: 0 4px 0 #12315E;
   display: flex; align-items: center; justify-content: center;
 }
 .info-icon .info-i { font-size: 38px; }
 .price-pill {
   display: inline-block; margin-top: 6px;
-  background: #FFB020; border: 3px solid #12315E; border-radius: 999px;
+  background: #FFAA00; border: 3px solid #12315E; border-radius: 999px;
   box-shadow: 0 3px 0 #12315E; padding: 2px 14px;
   font-size: 24px; font-weight: 900; line-height: 1.25; white-space: nowrap;
 }
