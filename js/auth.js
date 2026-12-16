@@ -69,7 +69,7 @@
   }
 
   function errorNote(text) {
-    return text ? '<p style="font-weight:800; color:#dc2626; margin:12px 0 0;">' + esc(text) + '</p>' : '';
+    return text ? '<p style="font-weight:800; color:#D93A2B; margin:12px 0 0;">' + esc(text) + '</p>' : '';
   }
 
   /* -------------------------------------------------------------- routing */
@@ -279,7 +279,7 @@
     setView(
       '<h2 class="section-title" style="color:#fff; text-align:center;">Welcome back!</h2>' +
       '<div class="card card-cream" style="max-width:520px; margin:18px auto 0;">' +
-        (noticeText ? '<p style="font-weight:800; color:#15803d; margin:0 0 12px;">' + esc(noticeText) + '</p>' : '') +
+        (noticeText ? '<p style="font-weight:800; color:#0F766E; margin:0 0 12px;">' + esc(noticeText) + '</p>' : '') +
         '<div class="field" style="margin-bottom:12px;"><span class="label">Email</span>' +
           '<input class="input" id="si-email" type="email" autocomplete="email" placeholder="you@example.com"></div>' +
         '<div class="field" style="margin-bottom:12px;"><span class="label">Password</span>' +
