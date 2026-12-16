@@ -118,6 +118,95 @@
     if (btn && btn.focus) btn.focus();
   }
 
+
+  /* --------------------------------- forgot password (signed in) */
+  // Dec 16: signed-in but forgot current password -> emailed recovery
+  // code (same Store reset-by-code as sign-in screen), stay signed in.
+  // State survives re-renders/realtime refreshes.
+  var forgotPwState = null; // null | 'confirm' | 'code'
+  var forgotPwError = '';
+  function forgotPwHtml() {
+    var email = (CTX.user && CTX.user.email) || '';
+    var html = '<p style="text-align:center; margin:14px 0 0;">' +
+      '<button class="btn btn-small" id="me-forgot-open">Forgot your password?</button></p>';
+    if (!forgotPwState) return html;
+    html += '<div class="center-stack" style="margin-top:12px;">';
+    if (forgotPwState === 'confirm') {
+      html += '<p class="muted" style="margin:0; text-align:center;">' + 'We’ll email a 6-digit code to <strong>' + esc(email) + '</strong>. Ask a grown-up to help you check the email, then type the code here to set a new password.' + '</p>' +
+        '<button class="btn btn-primary" id="me-forgot-send">Email me a code</button>' +
+        '<button class="btn btn-small" id="me-forgot-cancel">Cancel</button>';
+    } else {
+      html += '<p class="muted" style="margin:0; text-align:center;">Check <strong>' + esc(email) +
+        '</strong> for your 6-digit code.</p>' +
+        '<label class="field"><span class="label">6-digit code</span>' +
+          '<input class="input" id="me-forgot-code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="123456" style="letter-spacing:0.3em; text-align:center; font-size:22px;"></label>' +
+        '<label class="field"><span class="label">New password</span>' +
+          '<input class="input" id="me-forgot-new1" type="password" placeholder="New password (' + Store.PASSWORD_MIN + '+ characters)" autocomplete="new-password"></label>' +
+        '<label class="field"><span class="label">Type it again</span>' +
+          '<input class="input" id="me-forgot-new2" type="password" placeholder="Type it again" autocomplete="new-password"></label>' +
+        (forgotPwError ? '<p style="font-weight:800; color:#D93A2B; margin:0; text-align:center;">' + esc(forgotPwError) + '</p>' : '') +
+        '<button class="btn btn-primary" id="me-forgot-submit">Set new password</button>' +
+        '<button class="btn btn-small" id="me-forgot-resend">Resend code</button>' +
+        '<button class="btn btn-small" id="me-forgot-cancel">Cancel</button>';
+    }
+    return html + '</div>';
+  }
+  function wireForgotPw() {
+    var email = (CTX.user && CTX.user.email) || '';
+    var open = document.getElementById('me-forgot-open');
+    if (open) open.addEventListener('click', function () {
+      forgotPwState = 'confirm'; forgotPwError = ''; render();
+    });
+    var cancel = document.getElementById('me-forgot-cancel');
+    if (cancel) cancel.addEventListener('click', function () {
+      forgotPwState = null; forgotPwError = ''; render();
+    });
+    var send = document.getElementById('me-forgot-send');
+    if (send) send.addEventListener('click', async function () {
+      send.disabled = true; send.textContent = 'One sec…';
+      var r = await Store.requestPasswordReset(email);
+      if (!r.ok) { forgotPwError = r.reason; toast(r.reason); render(); return; }
+      forgotPwState = 'code'; forgotPwError = '';
+      toast('Code sent — check your email. 📧');
+      render();
+    });
+    var resend = document.getElementById('me-forgot-resend');
+    if (resend) resend.addEventListener('click', async function () {
+      resend.disabled = true;
+      var r = await Store.requestPasswordReset(email);
+      toast(r.ok ? 'Fresh code sent — check your email. 📧' : r.reason);
+      var left = 60;
+      resend.textContent = 'Resend code (' + left + 's)';
+      var timer = setInterval(function () {
+        left -= 1;
+        var btn = document.getElementById('me-forgot-resend');
+        if (!btn || left <= 0) {
+          clearInterval(timer);
+          if (btn) { btn.disabled = false; btn.textContent = 'Resend code'; }
+        } else btn.textContent = 'Resend code (' + left + 's)';
+      }, 1000);
+    });
+    var submit = document.getElementById('me-forgot-submit');
+    if (submit) submit.addEventListener('click', async function () {
+      var code = document.getElementById('me-forgot-code').value;
+      var p1 = document.getElementById('me-forgot-new1').value;
+      var p2 = document.getElementById('me-forgot-new2').value;
+      if (!code.trim()) { toast('Type the code from the email first!'); return; }
+      if (p1 !== p2) { toast('The two passwords don’t match — try again!'); return; }
+      submit.disabled = true; submit.textContent = 'One sec…';
+      var r = await Store.resetPasswordWithCode(email, code, p1);
+      if (!r.ok) {
+        forgotPwError = r.reason;
+        if (r.verified) forgotPwError = r.reason + ' Try setting the password again.';
+        render();
+        return;
+      }
+      forgotPwState = null; forgotPwError = '';
+      toast('Password updated! Use it next time you sign in. 🔑');
+      refresh();
+    });
+  }
+
   /* ------------------------------------------- request decision pop-up */
   // When a grown-up approves/denies a spend request, a big friendly
   // pop-up lands on the kid's screen right away (realtime refresh ->
@@ -721,7 +810,7 @@
   function renderLearning(s) {
     viewEl.innerHTML =
       '<div class="card card-yellow" style="text-align:center; padding:36px 20px;">' +
-        '<img src="icons/buck.jpg?v=20261216e" alt="Buck the piggy-bank mascot" ' +
+        '<img src="icons/buck.jpg?v=20261216f" alt="Buck the piggy-bank mascot" ' +
           'style="width:150px; height:150px; object-fit:cover; border-radius:24px; ' +
           'border:3px solid #12315E; box-shadow:0 4px 0 #12315E;">' +
         '<div class="card-title" style="margin-top:12px;">🎓 Buck Education</div>' +
@@ -1154,6 +1243,7 @@
             '<input class="input" id="me-pass2" type="password" placeholder="Type it again" autocomplete="new-password"></label>' +
           '<button class="btn" id="me-pass-save">Change my password</button>' +
         '</div>' +
+        forgotPwHtml() +
       '</div>';
 
     var historyCard =
@@ -1323,6 +1413,7 @@
       toast('Password changed! 🔑');
       refresh();
     });
+    wireForgotPw();
   }
 
   /* --------------------------------------------------------------- boot */
