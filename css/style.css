@@ -126,6 +126,12 @@ input, select { font-family: inherit; }
    pending payday = light 5-bill gold, coral accents from the 1-bill. */
 .card-savings { background: linear-gradient(160deg, #1AC8A8 0%, #0E9F8A 100%); color: #063F36; }
 .card-savings .label, .card-savings .muted { color: #075E50; }
+/* "Savings grow" box: pale center tint of the 10-bill, lighter than and
+   distinct from the solid teal Savings hero above it (Mr Cesar 2026-12-16). */
+.card-savings-grow { background: linear-gradient(160deg, #E9FBF4 0%, #C9F2E3 100%); color: #063F36; }
+.card-savings-grow .label, .card-savings-grow .muted { color: #0B6B5A; }
+.savings-grow-line { display: block; white-space: nowrap; }
+@media (max-width: 380px) { .savings-grow-line { font-size: 0.92em; } }
 .card-payday { background: linear-gradient(160deg, #FFE29A 0%, #FFD166 100%); }
 .card-strikes { background: #FFD9CF; border-color: #E63E2A; box-shadow: 0 8px 0 #E63E2A; }
 
