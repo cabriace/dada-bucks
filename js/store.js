@@ -163,18 +163,16 @@
   function validNewPassword(password) {
     return String(password || '').length >= PASSWORD_MIN;
   }
-  // The app's index URL, for auth email redirects (reset / email change).
+  // The app's clean root URL, for auth email redirects (reset / email change).
   function appIndexUrl() {
     try {
       var url = new URL(window.location.href);
       url.hash = ''; url.search = '';
-      url.pathname = url.pathname.replace(/(parent|kid)\.html$/, 'index.html');
-      if (!/index\.html$/.test(url.pathname) && !/\/$/.test(url.pathname)) {
-        url.pathname += '/index.html';
-      }
+      url.pathname = url.pathname.replace(/(parent|kid|privacy|terms|index)(\.html)?$/, '');
+      if (!/\/$/.test(url.pathname)) url.pathname += '/';
       return url.toString();
     } catch (e) {
-      return 'https://cabriace.github.io/dada-bucks/index.html';
+      return 'https://dadabucks.com/';
     }
   }
 
