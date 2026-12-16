@@ -818,8 +818,8 @@
     if (!validNewPassword(newPassword)) {
       return fail('Your new password needs at least ' + PASSWORD_MIN + ' characters.');
     }
-    // Settings pass the current password (Dec 15): verify it first via
-    // reauth. Recovery/kid flows call without it and are unchanged.
+    // Settings (grown-up + kid, Dec 16) pass current password: verify via
+    // reauth first. Only recovery flows call without it (email code/link).
     if (currentPassword != null) {
       var check = await reauth(currentPassword);
       if (!check.ok) return check;
@@ -980,13 +980,18 @@
    * link(s); the address only changes once they are clicked. Same
    * delivery caveat as password reset (custom SMTP for production).
    */
-  async function changeEmail(newEmail) {
+  async function changeEmail(newEmail, currentPassword) {
     newEmail = normalizeEmail(newEmail);
     if (!validEmail(newEmail)) return fail('That email address doesn’t look right.');
     var session = await getSession();
     if (!session) return fail('You are signed out.');
     if (normalizeEmail(session.user.email) === newEmail) {
       return fail('That is already your email address.');
+    }
+    // Email change requires current password (Dec 16), same as password change.
+    if (currentPassword != null) {
+      var check = await reauth(currentPassword);
+      if (!check.ok) return check;
     }
     var res = await sb.auth.updateUser(
       { email: newEmail }, { emailRedirectTo: appIndexUrl() });
