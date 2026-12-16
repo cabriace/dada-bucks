@@ -3056,3 +3056,11 @@ begin
 end $$;
 
 commit;
+
+
+-- Cron payday final state (Dec 15, 2026): see
+-- repair-2026-12-15-cron-payday.sql for the paste. Summary: pg_cron
+-- job dada-payday-hourly (0 * * * *) calls internal
+-- dada_cron_payday() (execute revoked from public/anon/authenticated)
+-- paying eligible pending + savings interest per family-local clock;
+-- lazy client path remains backup, no double-pay.
