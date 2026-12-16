@@ -421,7 +421,7 @@
         infoBtn('Each lesson ends with a few quick questions. Finishing one ' +
           'is planned to earn 20 DB automatically, with badges and seasons ' +
           'to collect along the way.', 'How Buck Education will work') +
-        '<img src="icons/buck.jpg?v=20261216a" alt="Buck the piggy-bank mascot" ' +
+        '<img src="icons/buck.jpg?v=20261216b" alt="Buck the piggy-bank mascot" ' +
           'style="width:120px; height:120px; object-fit:cover; border-radius:24px; ' +
           'border:3px solid #12315E; box-shadow:0 4px 0 #12315E;">' +
         '<div class="card-title card-title-center" style="margin-top:12px;">🎓 Buck Education</div>' +
@@ -1064,7 +1064,7 @@
           '<p class="muted" style="text-align:center;">Change what a job pays and how often it can be done each day.' +
           (isAdmin ? ' Drag the ≡ handle to reorder — Earn and Sophia’s Ways to Earn follow the same order.' : ' Tasks the admin set up are locked — ask them to change those, and add your own below.') + '</p>' +
           '<div class="stack" style="gap:10px;">' + taskRows + '</div>' +
-          '<div class="chip editor-row" style="margin-top:12px; background:#FFF3D6;">' +
+          '<div class="chip editor-row" style="margin-top:12px; background:#FFE9B8;">' +
             '<div class="editor-head"><input class="input editor-name" id="nt-name" placeholder="New task name"></div>' +
             '<div class="editor-fields">' +
               '<input class="input num" id="nt-icon" placeholder="⭐" maxlength="4" aria-label="New task icon">' +
@@ -1104,7 +1104,7 @@
           '<p class="muted" style="text-align:center;">Change treat prices, or add new ones.' +
           (isAdmin ? '' : ' Treats the admin set up are locked — ask them to change those, and add your own below.') + '</p>' +
           '<div class="stack" style="gap:10px;">' + itemRows + '</div>' +
-          '<div class="chip editor-row" style="margin-top:12px; background:#CFE4FF;">' +
+          '<div class="chip editor-row" style="margin-top:12px; background:#A9D1FF;">' +
             '<div class="editor-head"><input class="input editor-name" id="ns-name" placeholder="New treat name"></div>' +
             '<div class="editor-fields">' +
               '<input class="input num" id="ns-icon" placeholder="🎁" maxlength="4" aria-label="New treat icon">' +
