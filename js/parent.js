@@ -421,7 +421,7 @@
         infoBtn('Each lesson ends with a few quick questions. Finishing one ' +
           'is planned to earn 20 DB automatically, with badges and seasons ' +
           'to collect along the way.', 'How Buck Education will work') +
-        '<img src="icons/buck.jpg?v=20261216b" alt="Buck the piggy-bank mascot" ' +
+        '<img src="icons/buck.jpg?v=20261216c" alt="Buck the piggy-bank mascot" ' +
           'style="width:120px; height:120px; object-fit:cover; border-radius:24px; ' +
           'border:3px solid #12315E; box-shadow:0 4px 0 #12315E;">' +
         '<div class="card-title card-title-center" style="margin-top:12px;">🎓 Buck Education</div>' +
