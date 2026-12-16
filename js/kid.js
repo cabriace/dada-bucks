@@ -721,7 +721,7 @@
   function renderLearning(s) {
     viewEl.innerHTML =
       '<div class="card card-yellow" style="text-align:center; padding:36px 20px;">' +
-        '<img src="icons/buck.jpg?v=20261216c" alt="Buck the piggy-bank mascot" ' +
+        '<img src="icons/buck.jpg?v=20261216d" alt="Buck the piggy-bank mascot" ' +
           'style="width:150px; height:150px; object-fit:cover; border-radius:24px; ' +
           'border:3px solid #12315E; box-shadow:0 4px 0 #12315E;">' +
         '<div class="card-title" style="margin-top:12px;">🎓 Buck Education</div>' +
@@ -912,12 +912,15 @@
         '<div class="card-title">Dada Bucks saved</div>' +
         '<p class="muted" style="margin:8px 0 0;">Spend Bucks: <strong style="color:#12315E;">$' + s.childBalance + ' DB</strong></p>' +
       '</div>' +
-      '<div class="card card-savings has-info" style="margin-top:16px;">' +
+      '<div class="card card-savings-grow has-info" style="margin-top:16px;">' +
         infoBtn('Bucks in savings grow by themselves! Every full 100 DB ' +
           'saved earns +1 DB every day. Deposit moves Bucks from checking ' +
           'into savings. Withdraw moves them back to checking so you can ' +
           'spend them.', 'How Savings works') +
-        '<div class="card-title card-title-center">Savings grow: +$1/day per $100</div>' +
+        '<div class="card-title card-title-center">' +
+          '<span class="savings-grow-line">Savings grow</span>' +
+          '<span class="savings-grow-line">+$1/day per $100</span>' +
+        '</div>' +
         '<div style="text-align:center; margin-top:8px;">' +
           '<span class="label">You earn now </span>' +
           '<span class="big-number" style="font-size:30px; color:#1450A8;">+$' + s.savingsRate + ' DB/day</span>' +
