@@ -467,8 +467,8 @@
       '<div style="display:flex; justify-content:center; margin:10px 0;">' + strikeBadges(s.day.strikes) + '</div>' +
       '<p class="muted" style="margin:0;">' +
         (s.day.strikes === 0
-          ? 'No strikes — great job today! 🌟 <strong style="color:#1A1A2E;">3 left.</strong>'
-          : 'You have <strong style="color:#1A1A2E;">' + left + (left === 1 ? ' strike' : ' strikes') + ' left</strong> today. Careful — strike 3 sends today’s Bucks back to the vault!') +
+          ? 'No strikes — great job today! 🌟 <strong style="color:#12315E;">3 left.</strong>'
+          : 'You have <strong style="color:#12315E;">' + left + (left === 1 ? ' strike' : ' strikes') + ' left</strong> today. Careful — strike 3 sends today’s Bucks back to the vault!') +
       '</p>' +
     '</div>';
   }
@@ -721,9 +721,9 @@
   function renderLearning(s) {
     viewEl.innerHTML =
       '<div class="card card-yellow" style="text-align:center; padding:36px 20px;">' +
-        '<img src="icons/buck.jpg?v=20261215c" alt="Buck the piggy-bank mascot" ' +
+        '<img src="icons/buck.jpg?v=20261216a" alt="Buck the piggy-bank mascot" ' +
           'style="width:150px; height:150px; object-fit:cover; border-radius:24px; ' +
-          'border:3px solid #1A1A2E; box-shadow:0 4px 0 #1A1A2E;">' +
+          'border:3px solid #12315E; box-shadow:0 4px 0 #12315E;">' +
         '<div class="card-title" style="margin-top:12px;">🎓 Buck Education</div>' +
         '<p class="muted">🚧 Under Construction 🚧</p>' +
         '<p style="margin:0;"><strong>Buck is getting your lessons ready!</strong> 🐷</p>' +
@@ -753,7 +753,7 @@
       for (var i = 0; i < t.max; i++) marks += i < count
           ? '<span class="progress-mark done">✅</span>'
           : '<span class="progress-mark"></span>';
-      return '<div class="chip" style="' + (done ? 'background:#B8FFC9;' : '') +
+      return '<div class="chip" style="' + (done ? 'background:#CDEEE7;' : '') +
         (hidden ? 'display:none;' : '') + '">' +
         '<span style="font-size:26px; flex-shrink:0;" aria-hidden="true">' + esc(t.icon) + '</span>' +
         '<div style="flex:1; min-width:0; overflow:hidden;"><strong>' + esc(t.name) + '</strong>' +
@@ -761,7 +761,7 @@
           count + ' of ' + t.max + ' done</div>' +
           '<div class="progress-marks" aria-hidden="true">' + marks + '</div>' +
         '</div>' +
-        (done ? '<strong style="color:#15803d; flex-shrink:0; white-space:nowrap;">Done! 🎉</strong>'
+        (done ? '<strong style="color:#0F766E; flex-shrink:0; white-space:nowrap;">Done! 🎉</strong>'
               : '<strong style="flex-shrink:0; white-space:nowrap;">+' + t.payout + ' DB</strong>') +
       '</div>';
     });
@@ -799,7 +799,7 @@
       '<button class="card card-pink" id="go-savings" style="margin-top:16px; width:100%; text-align:center; cursor:pointer; font:inherit; color:inherit;">' +
         '<div class="card-title card-title-center">🐷 Savings</div>' +
         '<div class="big-number" style="font-size:42px; text-align:center; margin-top:6px;">$' + s.savings + ' DB</div>' +
-        '<div style="text-align:center; margin-top:8px;"><span style="display:inline-block; background:#B8FFC9; border:3px solid #1A1A2E; border-radius:999px; padding:4px 12px; font-weight:900; color:#15803d;">+$' + s.savingsRate + ' DB every day 🌱</span></div>' +
+        '<div style="text-align:center; margin-top:8px;"><span style="display:inline-block; background:#CDEEE7; border:3px solid #12315E; border-radius:999px; padding:4px 12px; font-weight:900; color:#0F766E;">+$' + s.savingsRate + ' DB every day 🌱</span></div>' +
       '</button>' +
       strikesCard(s) +
       '<div class="card card-mint" style="margin-top:16px; text-align:center;">' +
@@ -847,24 +847,24 @@
       var reached = s.savings >= tier * 100;
       var isNext = !reached && tier === s.savingsRate + 1;
       ladder += '<div class="chip" style="' +
-          (reached ? 'background:#B8FFC9;' : isNext ? 'background:#FFD200;' : 'opacity:0.75;') + '">' +
+          (reached ? 'background:#CDEEE7;' : isNext ? 'background:#FFB020;' : 'opacity:0.75;') + '">' +
         '<span style="font-size:26px;">' + (reached ? '✅' : isNext ? '🎯' : '⭐') + '</span>' +
         '<div style="flex:1;"><strong' +
-          (reached ? ' style="text-decoration:line-through; text-decoration-thickness:3px; text-decoration-color:#16a34a;"' : '') +
+          (reached ? ' style="text-decoration:line-through; text-decoration-thickness:3px; text-decoration-color:#148F7A;"' : '') +
           '>Save $' + (tier * 100) + ' DB</strong>' +
         '<div class="task-meta">earn ' + tier + ' extra Buck' + (tier > 1 ? 's' : '') + ' every day</div></div>' +
         (reached
-          ? '<strong style="color:#15803d;">Completed!' + (isHere ? ' You’re here! 🎉' : ' 🌟') + '</strong>'
+          ? '<strong style="color:#0F766E;">Completed!' + (isHere ? ' You’re here! 🎉' : ' 🌟') + '</strong>'
           : isNext
             ? '<strong>$' + toNext + ' DB to go!</strong>'
             : '<span aria-hidden="true">🔒</span>') +
       '</div>';
     }
     if (s.savingsRate > 5) {
-      ladder += '<div class="chip" style="background:#B8FFC9;"><span style="font-size:26px;">🚀</span>' +
-        '<div style="flex:1;"><strong style="text-decoration:line-through; text-decoration-thickness:3px; text-decoration-color:#16a34a;">Save $' + s.savings + ' DB</strong>' +
+      ladder += '<div class="chip" style="background:#CDEEE7;"><span style="font-size:26px;">🚀</span>' +
+        '<div style="flex:1;"><strong style="text-decoration:line-through; text-decoration-thickness:3px; text-decoration-color:#148F7A;">Save $' + s.savings + ' DB</strong>' +
         '<div class="task-meta">earning ' + s.savingsRate + ' extra Bucks every day — it keeps going up every 100!</div></div>' +
-        '<strong style="color:#15803d;">Completed! You’re here! 🎉</strong></div>';
+        '<strong style="color:#0F766E;">Completed! You’re here! 🎉</strong></div>';
     }
     var achievements =
       '<div class="card has-info" style="margin-top:16px;">' +
@@ -910,7 +910,7 @@
           (multiPocket() ? ' — ' + esc(activePocketLabel()) : '') + '</div>' +
         '<div class="balance-display animate-pop">$' + s.savings + '</div>' +
         '<div class="card-title">Dada Bucks saved</div>' +
-        '<p class="muted" style="margin:8px 0 0;">Spend Bucks: <strong style="color:#1A1A2E;">$' + s.childBalance + ' DB</strong></p>' +
+        '<p class="muted" style="margin:8px 0 0;">Spend Bucks: <strong style="color:#12315E;">$' + s.childBalance + ' DB</strong></p>' +
       '</div>' +
       '<div class="card card-mint has-info" style="margin-top:16px;">' +
         infoBtn('Bucks in savings grow by themselves! Every full 100 DB ' +
@@ -920,7 +920,7 @@
         '<div class="card-title card-title-center">Savings grow: +$1/day per $100</div>' +
         '<div style="text-align:center; margin-top:8px;">' +
           '<span class="label">You earn now </span>' +
-          '<span class="big-number" style="font-size:30px; color:#16a34a;">+$' + s.savingsRate + ' DB/day</span>' +
+          '<span class="big-number" style="font-size:30px; color:#148F7A;">+$' + s.savingsRate + ' DB/day</span>' +
         '</div>' +
         '<div class="progress" style="margin-top:8px;"><div class="progress-fill" style="width:' + pct + '%;"></div></div>' +
         '<p class="muted" style="margin:8px 0 0; text-align:center;">' +
@@ -1111,7 +1111,7 @@
         '<div class="card-title card-title-center">' + esc(s.child.name) + '</div>' +
         '<div class="label" style="margin-top:6px;">My Bucks</div>' +
         '<div class="big-number" style="font-size:48px;">$' + s.childBalance + ' DB</div>' +
-        '<p class="muted" style="margin:4px 0 0;">🐷 In savings: <strong style="color:#1A1A2E;">$' + s.savings + ' DB</strong></p>' +
+        '<p class="muted" style="margin:4px 0 0;">🐷 In savings: <strong style="color:#12315E;">$' + s.savings + ' DB</strong></p>' +
         (multiPocket() ? '<div class="pocket-banner" style="margin-top:10px;">🏠 ' + esc(activePocketLabel()) + ' pocket</div>' : '') +
       '</div>';
 
