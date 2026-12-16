@@ -421,7 +421,7 @@
         infoBtn('Each lesson ends with a few quick questions. Finishing one ' +
           'is planned to earn 20 DB automatically, with badges and seasons ' +
           'to collect along the way.', 'How Buck Education will work') +
-        '<img src="icons/buck.jpg?v=20261216d" alt="Buck the piggy-bank mascot" ' +
+        '<img src="icons/buck.jpg?v=20261216e" alt="Buck the piggy-bank mascot" ' +
           'style="width:120px; height:120px; object-fit:cover; border-radius:24px; ' +
           'border:3px solid #12315E; box-shadow:0 4px 0 #12315E;">' +
         '<div class="card-title card-title-center" style="margin-top:12px;">🎓 Buck Education</div>' +
@@ -888,8 +888,11 @@
         '<div class="card-title">My email 📧</div>' +
         '<div class="label" style="margin-top:12px;">Email</div>' +
         '<p style="font-weight:800; margin:4px 0 0;">' + esc((CTX.user && CTX.user.email) || '') + '</p>' +
-        '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:10px;">' +
-          '<input class="input" id="pf-email" type="email" placeholder="New email address" autocomplete="email" style="flex:1; min-width:200px;">' +
+        '<div class="center-stack" style="margin-top:10px;">' +
+          '<label class="field"><span class="label">New email</span>' +
+            '<input class="input" id="pf-email" type="email" placeholder="New email address" autocomplete="email"></label>' +
+          '<label class="field"><span class="label">Current password</span>' +
+            '<input class="input" id="pf-email-pass" type="password" placeholder="Current password" autocomplete="current-password"></label>' +
           '<button class="btn" id="pf-email-save">Change email</button>' +
         '</div>' +
         '<p class="muted" style="margin:8px 0 0;">We’ll email confirmation link(s) — the address only changes once they are clicked.</p>' +
@@ -1459,7 +1462,9 @@
     });
     var emailSave = document.getElementById('pf-email-save');
     if (emailSave) emailSave.addEventListener('click', async function () {
-      var r = await Store.changeEmail(document.getElementById('pf-email').value);
+      var cur = document.getElementById('pf-email-pass').value;
+      if (!cur) { toast('Type your current password first.'); return; }
+      var r = await Store.changeEmail(document.getElementById('pf-email').value, cur);
       toast(r.ok
         ? 'Check your email — click the confirmation link(s) to finish the change. 📧'
         : r.reason);
