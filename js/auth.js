@@ -417,6 +417,13 @@
   function backLink() {
     return '<p style="text-align:center; margin-top:16px;"><button class="btn btn-small" id="auth-back">← Back</button></p>';
   }
+
+  function legalLine() {
+    return '<p class="muted" style="text-align:center; font-size:12px; margin:12px 0 0;">' +
+      'By creating an account you agree to our <a href="terms.html">Terms</a> and ' +
+      '<a href="privacy.html">Privacy Policy</a>.</p>';
+  }
+
   function wireBack(target) {
     var b = document.getElementById('auth-back');
     if (b) b.addEventListener('click', target || showLanding);
@@ -456,6 +463,7 @@
           : '') +
         errorNote(errorText) +
         '<button class="btn btn-primary btn-big" id="pa-submit" style="margin-top:8px;">Create my account</button>' +
+        (isSignup ? legalLine() : '') +
         '<p class="muted" style="text-align:center; margin:12px 0 0;">Already have an account? <button class="btn btn-small" id="pa-signin">Sign in</button></p>' +
       '</div>' +
       backLink()
@@ -555,6 +563,7 @@
           : '') +
         errorNote(errorText) +
         '<button class="btn btn-primary btn-big" id="ca-submit" style="margin-top:8px;">Join Dada Bucks!</button>' +
+        (isSignup ? legalLine() : '') +
         '<p class="muted" style="text-align:center; margin:12px 0 0;">Already have an account? <button class="btn btn-small" id="ca-signin">Sign in</button></p>' +
       '</div>' +
       backLink()
@@ -715,6 +724,7 @@
           '<input class="input" id="fs-code" autocomplete="off" style="text-transform:uppercase;" placeholder="e.g. K7PX2QAB" maxlength="8"></div>' +
         errorNote(errorText) +
         '<button class="btn btn-primary btn-big" id="fs-submit" style="margin-top:8px;">Finish setup</button>' +
+        legalLine() +
       '</div>' +
       '<p style="text-align:center; margin-top:20px;"><button class="btn" id="fs-signout">Sign out</button></p>'
     );
