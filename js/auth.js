@@ -49,7 +49,9 @@
     toast._t = setTimeout(function () { root.innerHTML = ''; }, 3200);
   }
 
-  function setView(html) {
+  function setView(html, isLanding) {
+    var marketing = document.getElementById('marketing');
+    if (marketing) marketing.hidden = !isLanding;
     viewEl.classList.remove('animate-slide-in');
     void viewEl.offsetWidth; // restart the slide-in animation
     viewEl.classList.add('animate-slide-in');
@@ -185,6 +187,7 @@
   var recoveryMode = /[#&]type=recovery/.test(window.location.hash || '');
 
   async function boot() {
+    wireLandingActions();
     if (recoveryMode) { showRecovery(); return; }
     var session = await Store.getSession();
     if (!session) { showLanding(); return; }
@@ -215,36 +218,18 @@
   /* ------------------------------------------------------------- landing */
   // Logged-out front door. Signed-in users never see this (boot routes
   // them straight to parent.html / kid.html / waiting / finish-setup).
+  function wireLandingActions() {
+    document.querySelectorAll('[data-landing-action]').forEach(function (btn) {
+      btn.onclick = function () {
+        if (btn.dataset.landingAction === 'signin') showSignIn();
+        else showCreateAccount();
+        window.scrollTo(0, 0);
+      };
+    });
+  }
+
   function showLanding() {
-    setView(
-      '<h1 class="hero-title animate-pop">Dada Bucks!</h1>' +
-      '<p class="hero-sub">Kids earn pretend Bucks for chores and routines,<br>' +
-      'then spend them on fun treats — with a grown-up approving every spend.</p>' +
-      '<div style="display:flex; gap:12px; flex-wrap:wrap; justify-content:center; max-width:520px; margin:22px auto 0;">' +
-        '<button class="btn btn-primary btn-big" id="landing-signin" style="flex:1; min-width:200px;">Sign in</button>' +
-        '<button class="btn btn-big" id="landing-create" style="flex:1; min-width:200px;">Create account</button>' +
-      '</div>' +
-      '<p class="hero-sub" style="font-size:14px; margin-top:14px;">100% pretend currency. No real money, no banks, no cards — just learning.</p>' +
-      '<div class="grid" style="margin-top:26px; text-align:left;">' +
-        '<div class="card card-cream"><div style="font-size:40px;">🌟</div>' +
-          '<div class="card-title">Earn</div>' +
-          '<p class="muted">Make the bed, read a page, help with laundry — great jobs pay Dada Bucks out of the family Vault.</p></div>' +
-        '<div class="card card-cyan"><div style="font-size:40px;">🛒</div>' +
-          '<div class="card-title">Spend, with approval</div>' +
-          '<p class="muted">Kids build a treat list in the Shop and send it as a request. Nothing is spent until a grown-up says yes.</p></div>' +
-        '<div class="card card-mint"><div style="font-size:40px;">🐷</div>' +
-          '<div class="card-title">Save &amp; grow</div>' +
-          '<p class="muted">Bucks put into Savings earn a little interest every day — a first, friendly lesson in patience and responsibility.</p></div>' +
-      '</div>' +
-      '<div class="card" style="margin-top:16px; text-align:left;">' +
-        '<div class="card-title">How it works for parents</div>' +
-        '<p class="muted" style="margin-top:8px;"><strong>1.</strong> Create your account — you get a family linking code.<br>' +
-        '<strong>2.</strong> Your child (or a co-parent) signs up with that code, and you confirm them — nobody joins on the code alone.<br>' +
-        '<strong>3.</strong> Award Bucks for jobs, approve treat requests, and watch savings grow. Strikes keep the day honest: strike 3 forfeits today’s earnings.</p>' +
-      '</div>'
-    );
-    document.getElementById('landing-signin').addEventListener('click', function () { showSignIn(); });
-    document.getElementById('landing-create').addEventListener('click', showCreateAccount);
+    setView('', true);
   }
 
   /* ------------------------------------------------------ create account */
