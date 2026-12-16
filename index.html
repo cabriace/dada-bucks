@@ -7,53 +7,225 @@
   <meta http-equiv="Expires" content="0">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://kswbnliwvyhojtadrcxq.supabase.co wss://kswbnliwvyhojtadrcxq.supabase.co; object-src 'none'; manifest-src 'self'; base-uri 'self'; form-action 'self'">
-  <title>Dada Bucks</title>
+  <title>Dada Bucks — Chores done. Treats earned. No real money at risk.</title>
+  <meta name="description" content="Kids earn pretend Dada Bucks for chores, save with interest, and spend on parent-approved treats. No real money, no bank, no debit card.">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png?v=20261216b">
-  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png?v=20261216b">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png?v=20261216c">
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png?v=20261216c">
   <meta name="theme-color" content="#2E6FDB">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Dada Bucks">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <link rel="stylesheet" href="css/style.css?v=20261216b">
+  <link rel="stylesheet" href="css/style.css?v=20261216c">
 </head>
 <body>
-  <!-- ENTRY / LANDING / ONBOARDING — rendered by js/auth.js:
-       · signed-in users SKIP the landing page and are routed by role
-         (grown-ups → parent.html, active kids → kid.html, pending kids
-         → the waiting screen, no profile → finish setup);
-       · password-recovery links land here and take precedence;
-       · signed-out visitors see the landing page: Sign in (one form
-         for everyone) or Create account → grown-up-or-child question →
-         sign-up (parent creates a family + linking code, co-parents &
-         kids join with that code, kids start pending).
-       All account rules live in js/store.js; this page only renders. -->
-  <header class="topbar">
-    <div class="topbar-inner">
-      <span class="logo-chip">Dada Bucks</span>
-      <span class="topbar-tag">100% pretend bucks!</span>
+  <!-- ENTRY / LANDING / ONBOARDING — auth rendered by js/auth.js into #view:
+       signed-in users SKIP the landing and route by role; recovery links
+       take precedence; signed-out visitors get the marketing page below
+       (#marketing, revealed only by showLanding) with Log in / Get started
+       wired into the same sign-in / create-account flows. -->
+  <header class="topbar lp-nav">
+    <div class="topbar-inner lp-nav-inner">
+      <a class="lp-brand" href="#top" aria-label="Dada Bucks home">
+        <img src="icons/icon-192.png?v=20261216c" alt="" width="38" height="38">
+        <span class="logo-chip">Dada Bucks</span>
+      </a>
+      <nav class="lp-links" aria-label="Sections">
+        <a href="#earn">Earn</a><a href="#spend">Spend</a><a href="#save">Save</a><a href="#learn">Learn</a>
+      </nav>
+      <div class="lp-nav-cta">
+        <button type="button" class="lp-login" data-landing-action="signin">Log in</button>
+        <button type="button" class="btn btn-primary lp-get" data-landing-action="create">Get started</button>
+      </div>
     </div>
   </header>
 
-  <main class="wrap">
-    <section id="view">
-      <p class="empty-note animate-pop">Loading…</p>
-    </section>
+  <main id="top">
+    <section id="view" class="wrap"><p class="empty-note animate-pop">Loading…</p></section>
 
-    <p class="hero-sub" style="margin-top:28px; font-size:14px;">
-      No real money. No banks. Just Dada Bucks. 💛
-    </p>
-    <p class="hero-sub" style="margin-top:10px; font-size:13px;">
-      <a href="terms.html" style="color:#fff;">Terms</a> · <a href="privacy.html" style="color:#fff;">Privacy Policy</a>
-    </p>
+    <div id="marketing" hidden>
+      <!-- HERO -->
+      <section class="lp-hero">
+        <div class="lp-hero-copy">
+          <p class="lp-eyebrow">★ Allowance, without the bank account ★</p>
+          <h1>Chores done. Treats earned.<br><span class="lp-accent">No real money at risk.</span></h1>
+          <p class="lp-sub">Kids earn pretend Dada Bucks for chores and routines, save them with interest, and spend them on treats you approve. You set the jobs, the pay, and the rules.</p>
+          <div class="lp-cta-row">
+            <button type="button" class="btn btn-primary btn-big lp-cta" data-landing-action="create">Get started — it's free</button>
+            <button type="button" class="btn btn-big lp-cta lp-cta-ghost" data-landing-action="signin">Log in</button>
+          </div>
+          <ul class="lp-chips">
+            <li>No real money</li><li>No bank</li><li>No debit card</li><li>Parent approves every spend</li>
+          </ul>
+        </div>
+        <div class="lp-hero-art" aria-hidden="true">
+          <div class="lp-phone lp-phone-kid">
+            <div class="lp-phone-head">💰 My Bucks</div>
+            <div class="lp-mock-card lp-mock-check"><span>Checking</span><strong>$145 DB</strong></div>
+            <div class="lp-mock-card lp-mock-save"><span>🐷 Savings</span><strong>$200 DB</strong><small>+$2 DB every day 🌱</small></div>
+            <div class="lp-mock-card lp-mock-pay"><span>🌙 Pending Payday</span><strong>18 DB</strong><small>pays at 9 PM</small></div>
+            <div class="lp-mock-row"><span>🛏️ Make bed</span><b>+3 DB</b></div>
+            <div class="lp-mock-row"><span>📖 Read a page</span><b>+3 DB</b></div>
+          </div>
+          <div class="lp-approve-chip">🙋 Treat request<br><strong>Watch a movie · 40 DB</strong><span class="lp-approve-btns"><i>Approve</i><i class="lp-deny">Deny</i></span></div>
+          <div class="lp-bill lp-bill-1">★ 1 ★</div>
+          <div class="lp-bill lp-bill-5">★ 5 ★</div>
+          <div class="lp-bill lp-bill-10">★ 10 ★</div>
+          <div class="lp-bill lp-bill-20">★ 20 ★</div>
+        </div>
+      </section>
+
+      <div class="lp-marquee" aria-hidden="true"><div class="lp-marquee-track">
+        <span>⭐ Earn for chores</span><span>🌙 9 PM Payday</span><span>🐷 Savings interest</span><span>🙋 Parent-approved treats</span><span>🏠 Two households</span><span>🎓 Buck Education</span>
+        <span>⭐ Earn for chores</span><span>🌙 9 PM Payday</span><span>🐷 Savings interest</span><span>🙋 Parent-approved treats</span><span>🏠 Two households</span><span>🎓 Buck Education</span>
+      </div></div>
+
+      <!-- HOW IT WORKS -->
+      <section class="lp-section lp-reveal">
+        <h2>How it works</h2>
+        <div class="lp-grid3">
+          <div class="card card-cream"><div class="lp-step">1</div><div class="card-title">You set it up</div><p class="muted">Create your family, pick the jobs and what they pay, and stock the Shop with treats. Your child joins with your linking code — and you confirm them.</p></div>
+          <div class="card card-cyan"><div class="lp-step">2</div><div class="card-title">Kids earn</div><p class="muted">Finished jobs fill up a Pending Payday. At 9 PM it lands in their balance as one Payday — just like a real paycheck.</p></div>
+          <div class="card card-mint"><div class="lp-step">3</div><div class="card-title">Save or spend</div><p class="muted">Bucks can grow in Savings, or go toward a treat request. Nothing is ever spent until a grown-up taps Approve.</p></div>
+        </div>
+      </section>
+
+      <!-- EARN -->
+      <section class="lp-section lp-reveal" id="earn">
+        <p class="lp-kicker lp-kicker-gold">⭐ Earn</p>
+        <h2>Allowance and chores, on autopilot</h2>
+        <p class="lp-lede">Every job has a payout and a daily max, so earning is clear and fair. Kids always see their Ways to Earn — what's left today and what it pays.</p>
+        <div class="lp-grid3">
+          <div class="card"><div class="card-title">🌙 9 PM Payday</div><p class="muted">Earnings wait in Pending Payday, then pay out together at 9 PM family time — even on days nobody opens the app.</p></div>
+          <div class="card"><div class="card-title">⚠️ Strikes keep it honest</div><p class="muted">Three strikes in a day forfeits that day's pending earnings. Reset the strikes and the pending Bucks come back.</p></div>
+          <div class="card"><div class="card-title">💵 Real bills, too</div><p class="muted">Printed Dada Bucks cash in your house? Gift Bucks credits the app to match, as its own named transaction.</p></div>
+        </div>
+      </section>
+
+      <!-- SPEND -->
+      <section class="lp-section lp-reveal" id="spend">
+        <p class="lp-kicker lp-kicker-coral">🛒 Spend</p>
+        <h2>A Shop where you hold the keys</h2>
+        <p class="lp-lede">Movie night, iPad minutes, junk-food servings — you stock the treats and set the prices in Bucks. Kids build a request; you approve or deny it. One pending request per family keeps it simple, and every decision lands in history.</p>
+        <div class="lp-treats" aria-hidden="true">
+          <span class="lp-treat">🎬 Watch a movie <b>40 DB</b></span>
+          <span class="lp-treat">📺 TV episode <b>20 DB</b></span>
+          <span class="lp-treat">📱 iPad time <b>1 DB/min</b></span>
+          <span class="lp-treat">🍟 Junk food <b>5 DB</b></span>
+          <span class="lp-treat">🎮 Games 30 min <b>20 DB</b></span>
+        </div>
+      </section>
+
+      <!-- SAVE -->
+      <section class="lp-section lp-save-band lp-reveal" id="save">
+        <p class="lp-kicker lp-kicker-teal">🐷 Save</p>
+        <h2>Savings that actually grow</h2>
+        <p class="lp-lede">Every full 100 DB in Savings earns +1 DB a day in interest, compounding — a first, friendly lesson in patience. Kids deposit and withdraw themselves, chase Savings Achievements tiers, and save toward goals they can see.</p>
+        <div class="lp-grid3">
+          <div class="card card-savings"><div class="card-title">+$1 DB/day per $100</div><p class="muted">Save 200 DB, earn +2 DB every day. Watch it snowball.</p></div>
+          <div class="card"><div class="card-title">🏆 Achievements</div><p class="muted">Tiers to reach, with the next goal always in sight: "N DB to go!"</p></div>
+          <div class="card"><div class="card-title">🎯 Goals</div><p class="muted">Saving for the big treat teaches waiting better than any lecture.</p></div>
+        </div>
+      </section>
+
+      <!-- TWO HOUSEHOLDS -->
+      <section class="lp-section lp-reveal">
+        <p class="lp-kicker lp-kicker-blue">🏠 Two households</p>
+        <h2>Two pockets, one screen</h2>
+        <p class="lp-lede">Co-parenting across two homes? Each household runs its own economy — its own vault, jobs, treats, and rules — and your child sees both pockets side by side, labeled by house. Co-parents join only with the admin's approval, and anything the admin set up stays admin-controlled.</p>
+        <div class="lp-pockets" aria-hidden="true">
+          <div class="lp-pocket lp-pocket-blue"><span>Dad's house</span><strong>$145 DB</strong></div>
+          <div class="lp-pocket lp-pocket-teal"><span>Mom's house</span><strong>$86 DB</strong></div>
+        </div>
+      </section>
+
+      <!-- LEARN -->
+      <section class="lp-section lp-reveal" id="learn">
+        <div class="lp-learn-head">
+          <img class="lp-buck" src="icons/buck.jpg?v=20261216c" alt="Buck, the Dada Bucks piggy-bank mascot" width="120" height="120">
+          <div>
+            <p class="lp-kicker lp-kicker-gold">🎓 Learn · coming soon</p>
+            <h2>Buck Education</h2>
+            <p class="lp-lede">Short, funny money lessons with Buck the piggy bank, matched to your child's age. Finish a lesson, answer a few easy questions, earn 20 DB. The Learning tab is already in the app — lessons are on the way.</p>
+          </div>
+        </div>
+        <div class="lp-age-tabs" role="tablist" aria-label="Age levels">
+          <button type="button" class="lp-age-tab active" data-age="0">Level 1 · 5–7</button>
+          <button type="button" class="lp-age-tab" data-age="1">Level 2 · 7–9</button>
+          <button type="button" class="lp-age-tab" data-age="2">Level 3 · 9–11</button>
+          <button type="button" class="lp-age-tab" data-age="3">Level 4 · 11–14</button>
+          <button type="button" class="lp-age-tab" data-age="4">14–16</button>
+          <button type="button" class="lp-age-tab" data-age="5">16–19</button>
+        </div>
+        <div class="card lp-age-panel" id="lp-age-panel"></div>
+      </section>
+
+      <!-- GALLERY -->
+      <section class="lp-section lp-reveal">
+        <h2>One app, two views</h2>
+        <div class="lp-toggle" role="group" aria-label="Preview">
+          <button type="button" class="lp-toggle-btn active" data-preview="kid">🧒 Kid view</button>
+          <button type="button" class="lp-toggle-btn" data-preview="parent">🧑 Grown-up view</button>
+        </div>
+        <div class="lp-gallery" id="lp-gallery"></div>
+        <p class="lp-fine">Stylized previews of the real screens.</p>
+      </section>
+
+      <!-- SAFETY -->
+      <section class="lp-section lp-reveal">
+        <p class="lp-kicker lp-kicker-teal">🛡️ Safety first</p>
+        <h2>Pretend money, real peace of mind</h2>
+        <div class="lp-grid3">
+          <div class="card"><div class="card-title">100% pretend</div><p class="muted">Dada Bucks have no cash value and there's no bank or card behind them. Nothing real can be lost, spent, or stolen.</p></div>
+          <div class="card"><div class="card-title">Grown-ups in charge</div><p class="muted">A grown-up creates the family and approves every child and co-parent who joins with the linking code. Nobody gets in on the code alone.</p></div>
+          <div class="card"><div class="card-title">Private by design</div><p class="muted">No ads, no tracking, no selling data. Your family's Bucks and history are visible only to your family, and accounts can be deleted anytime.</p></div>
+        </div>
+      </section>
+
+      <!-- FAQ -->
+      <section class="lp-section lp-reveal">
+        <h2>Questions parents ask</h2>
+        <div class="lp-faq">
+          <details><summary>Is this real money?</summary><p>No. Dada Bucks are 100% pretend, with no cash value, no bank account, and no debit card. Kids learn earning, saving, and spending with zero financial risk.</p></details>
+          <details><summary>What ages is it for?</summary><p>Built for roughly ages 5–12: simple enough for a kindergartner's first chores, with savings interest and Buck Education lessons that grow with them.</p></details>
+          <details><summary>We co-parent across two homes. Does it work?</summary><p>Yes — each household gets its own family economy, and your child sees both pockets on one screen. Co-parents join with admin approval.</p></details>
+          <details><summary>How do strikes work?</summary><p>Three strikes in a day forfeits that day's pending earnings and pauses earning until reset. Resetting strikes restores the pending Bucks.</p></details>
+          <details><summary>What does it cost?</summary><p>Free while we grow. No card, no trial clock — create your family and start tonight.</p></details>
+          <details><summary>What devices does it run on?</summary><p>Any phone, tablet, or computer with a browser. Add it to the home screen and it opens full-screen like an app.</p></details>
+        </div>
+      </section>
+
+      <!-- FINAL CTA -->
+      <section class="lp-final lp-reveal">
+        <h2>Make your Bucks work for YOU!</h2>
+        <p>Set up your family in minutes. First Payday is tonight at 9 PM.</p>
+        <button type="button" class="btn btn-primary btn-big lp-cta" data-landing-action="create">Get started — it's free</button>
+      </section>
+
+      <footer class="lp-footer">
+        <div class="lp-foot-grid">
+          <div>
+            <span class="logo-chip">Dada Bucks</span>
+            <p>Chores done. Treats earned.<br>No real money at risk.</p>
+          </div>
+          <div><h3>Explore</h3><a href="#earn">Earn</a><a href="#spend">Spend</a><a href="#save">Save</a><a href="#learn">Learn</a></div>
+          <div><h3>Legal</h3><a href="terms.html">Terms</a><a href="privacy.html">Privacy Policy</a></div>
+          <div><h3>Help</h3><a href="mailto:support@dadabucks.com">support@dadabucks.com</a></div>
+        </div>
+        <p class="lp-fine">Dada Bucks are pretend currency with no cash value. Dada Bucks is not a bank. © 2026 Dada Bucks.</p>
+      </footer>
+
+      <button type="button" class="lp-sticky-cta" data-landing-action="create">Get started — it's free</button>
+    </div>
   </main>
 
   <div id="toast-root"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js" integrity="sha384-52qrr4g2otI6DO3GY9aVkrMvpcIQmZsUFXzMF3SqV/x7cWDxfdXmNBaNj1lio1MV" crossorigin="anonymous"></script>
-  <script src="js/config.js?v=20261216b"></script>
-  <script src="js/store.js?v=20261216b"></script>
-  <script src="js/auth.js?v=20261216b"></script>
+  <script src="js/config.js?v=20261216c"></script>
+  <script src="js/store.js?v=20261216c"></script>
+  <script src="js/auth.js?v=20261216c"></script>
+  <script src="js/landing.js?v=20261216c"></script>
 </body>
 </html>
