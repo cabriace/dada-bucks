@@ -79,10 +79,10 @@
     if (!profile) { showFinishSetup(); return; }
     if (profile.link_status === 'pending') { showWaiting(profile); return; }
     if (profile.role === 'child') {
-      window.location.replace('kid.html');
+      window.location.replace('kid');
       return;
     }
-    window.location.replace('parent.html');
+    window.location.replace('parent');
   }
 
   // Memberships routing (post-migration). Falls back to the legacy
@@ -102,8 +102,8 @@
     var pending = memberships.filter(function (m) {
       return m.link_status === 'pending';
     });
-    if (hasGrown) { window.location.replace('parent.html'); return; }
-    if (hasChild) { window.location.replace('kid.html'); return; }
+    if (hasGrown) { window.location.replace('parent'); return; }
+    if (hasChild) { window.location.replace('kid'); return; }
     if (pending.length) {
       showWaiting(context.profile, { pendingCount: pending.length });
       return;
@@ -405,8 +405,8 @@
 
   function legalLine() {
     return '<p class="muted" style="text-align:center; font-size:12px; margin:12px 0 0;">' +
-      'By creating an account you agree to our <a href="terms.html">Terms</a> and ' +
-      '<a href="privacy.html">Privacy Policy</a>.</p>';
+      'By creating an account you agree to our <a href="terms">Terms</a> and ' +
+      '<a href="privacy">Privacy Policy</a>.</p>';
   }
 
   function wireBack(target) {
@@ -609,7 +609,7 @@
         '<p style="font-weight:700; margin:0;">Share this code with your child — they’ll type it in when they sign up, and with any co-parent who joins your family. Nobody gets in on the code alone: you approve every request in Settings.</p>' +
       '</div>' +
       '<p style="text-align:center; margin-top:20px;">' +
-        '<a class="btn btn-primary btn-big" style="max-width:520px;" href="parent.html">Start using Dada Bucks →</a></p>' +
+        '<a class="btn btn-primary btn-big" style="max-width:520px;" href="parent">Start using Dada Bucks →</a></p>' +
       '<p class="hero-sub" style="font-size:14px;">You can always find this code again in Settings.</p>'
     );
   }
