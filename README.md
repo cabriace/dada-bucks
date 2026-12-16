@@ -322,12 +322,21 @@ cannot reach grown-up functions.
   (`daily_state.pending`, per child per pocket; shown on parent
   Home/Earn and kid My Bucks as "Pending payday — pays at 9 PM").
   At/after **9:00 PM family-local time** (`families.timezone`, default
-  `America/Denver`; not yet admin-editable in UI) the next app
-  load/refresh/realtime pays each unpaid day's pending into the
-  spendable balance as **one** `Payday 💸` transaction — lazy, no cron,
-  with catch-up (one transaction per missed day, dated in the label).
-  Earnings after 9 PM form a new pending batch that pays on the next
-  load. No pay stub. Invariant at all times:
+  `America/Denver`; not yet admin-editable in UI) each unpaid day's
+  pending pays into the spendable balance as **one** `Payday 💸`
+  transaction, with catch-up (one transaction per missed day, dated
+  in the label). Since Dec 15 a **pg_cron job** (`dada-payday-hourly`,
+  hourly at minute 0; paste
+  `supabase/repair-2026-12-15-cron-payday.sql` on the existing
+  project) runs internal `dada_cron_payday()` so payday + savings
+  interest post on schedule even if nobody opens the app (stale days
+  at the other household); the lazy next-load path remains as backup
+  and locks/zeroing make double-pay impossible. Check runs:
+  `select start_time, status, return_message from
+  cron.job_run_details order by start_time desc limit 5;` Turn off:
+  `select cron.unschedule('dada-payday-hourly');` Earnings after
+  9 PM form a new pending batch that pays on the next load or cron
+  run. No pay stub. Invariant at all times:
   vault + pending + balances + savings = cap, so gifts/earns can never
   spend Bucks already reserved for payday. Transition: balances and
   history from before the paste stay exactly as they were; only earns
