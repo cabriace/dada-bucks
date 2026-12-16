@@ -102,7 +102,7 @@
         link = document.createElement('a');
         link.id = 'kid-view-link';
         link.className = 'btn btn-small header-link';
-        link.href = 'kid.html';
+        link.href = 'kid';
         link.textContent = '🧒 Kid';
         link.setAttribute('aria-label', 'Kid view');
         link.title = 'Kid view';
@@ -375,7 +375,7 @@
       var prevChild = currentChildId();
       var fresh = await Store.loadContext({ view: 'parent' });
       if (fresh) CTX = fresh;
-      if (!hasActiveGrown()) { window.location.replace('index.html'); return; }
+      if (!hasActiveGrown()) { window.location.replace('./'); return; }
       if (prevChild && CTX.children.some(function (c) { return c.id === prevChild; })) {
         Store.setCurrentChild(prevChild);
       }
@@ -510,7 +510,7 @@
         infoBtn('Each lesson ends with a few quick questions. Finishing one ' +
           'is planned to earn 20 DB automatically, with badges and seasons ' +
           'to collect along the way.', 'How Buck Education will work') +
-        '<img src="icons/buck.jpg?v=20261216f" alt="Buck the piggy-bank mascot" ' +
+        '<img src="icons/buck.jpg?v=20261216g" alt="Buck the piggy-bank mascot" ' +
           'style="width:120px; height:120px; object-fit:cover; border-radius:24px; ' +
           'border:3px solid #12315E; box-shadow:0 4px 0 #12315E;">' +
         '<div class="card-title card-title-center" style="margin-top:12px;">🎓 Buck Education</div>' +
@@ -871,7 +871,7 @@
         }
         var isActive = m.family_id === CTX.activeFamilyId && m.role !== 'child';
         var action = m.role === 'child'
-          ? '<a class="btn btn-small" href="kid.html">🧒 Kid view</a>'
+          ? '<a class="btn btn-small" href="kid">🧒 Kid view</a>'
           : isActive
             ? '<span class="badge">Active</span>'
             : '<button class="btn btn-small btn-primary" data-switch-family="' + m.family_id + '">Switch</button>';
@@ -1352,7 +1352,7 @@
     if (!btn) return;
     btn.addEventListener('click', async function () {
       await Store.signOut();
-      window.location.replace('index.html');
+      window.location.replace('./');
     });
   }
 
@@ -1569,7 +1569,7 @@
       if (!confirm('Delete your Dada Bucks account permanently? This cannot be undone.')) return;
       var r = await Store.deleteMyAccount(document.getElementById('pf-del-pass').value);
       if (!r.ok) { toast(r.reason); return; }
-      window.location.replace('index.html');
+      window.location.replace('./');
     });
   }
 
@@ -1601,7 +1601,7 @@
         CTX = r.context;
         REMOVE_TARGET = null;
         txExpanded = false;
-        if (!hasActiveGrown()) { window.location.replace('index.html'); return; }
+        if (!hasActiveGrown()) { window.location.replace('./'); return; }
         restartSubscription();
         toast(pending ? 'Request cancelled.' : 'You left ' + name + '.');
         refresh();
@@ -1710,12 +1710,12 @@
   /* --------------------------------------------------------------- boot */
   async function boot() {
     var session = await Store.getSession();
-    if (!session) { window.location.replace('index.html'); return; }
+    if (!session) { window.location.replace('./'); return; }
     CTX = await Store.loadContext({ view: 'parent' });
-    if (!CTX || !CTX.profile) { window.location.replace('index.html'); return; }
+    if (!CTX || !CTX.profile) { window.location.replace('./'); return; }
     // Post-migration: any active grown-up membership opens this page
     // (index.html routes everyone else). Pre-migration: legacy check.
-    if (!hasActiveGrown()) { window.location.replace('index.html'); return; }
+    if (!hasActiveGrown()) { window.location.replace('./'); return; }
 
     document.getElementById('whoami').textContent =
       'Hi, ' + (CTX.profile.display_name || 'Grown-up');
