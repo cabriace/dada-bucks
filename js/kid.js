@@ -721,7 +721,7 @@
   function renderLearning(s) {
     viewEl.innerHTML =
       '<div class="card card-yellow" style="text-align:center; padding:36px 20px;">' +
-        '<img src="icons/buck.jpg?v=20261216d" alt="Buck the piggy-bank mascot" ' +
+        '<img src="icons/buck.jpg?v=20261216e" alt="Buck the piggy-bank mascot" ' +
           'style="width:150px; height:150px; object-fit:cover; border-radius:24px; ' +
           'border:3px solid #12315E; box-shadow:0 4px 0 #12315E;">' +
         '<div class="card-title" style="margin-top:12px;">🎓 Buck Education</div>' +
@@ -1137,16 +1137,23 @@
         '<div class="card-title card-title-center">My account 🔑</div>' +
         '<div class="label" style="margin-top:12px;">My email</div>' +
         '<p style="font-weight:800; margin:4px 0 0;">' + esc((CTX.user && CTX.user.email) || '') + '</p>' +
-        '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:10px;">' +
-          '<input class="input" id="me-email" type="email" placeholder="New email address" autocomplete="email" style="flex:1; min-width:190px;">' +
+        '<div class="center-stack" style="margin-top:10px;">' +
+          '<label class="field"><span class="label">New email</span>' +
+            '<input class="input" id="me-email" type="email" placeholder="New email address" autocomplete="email"></label>' +
+          '<label class="field"><span class="label">Current password</span>' +
+            '<input class="input" id="me-email-pass" type="password" placeholder="Current password" autocomplete="current-password"></label>' +
           '<button class="btn" id="me-email-save">Change email</button>' +
         '</div>' +
-        '<div class="label" style="margin-top:18px;">My password</div>' +
-        '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:8px;">' +
-          '<input class="input" id="me-pass1" type="password" placeholder="New password (' + Store.PASSWORD_MIN + '+ characters)" autocomplete="new-password" style="flex:1; min-width:150px;">' +
-          '<input class="input" id="me-pass2" type="password" placeholder="Type it again" autocomplete="new-password" style="flex:1; min-width:150px;">' +
+        '<div class="label" style="margin-top:18px; text-align:center;">My password</div>' +
+        '<div class="center-stack" style="margin-top:8px;">' +
+          '<label class="field"><span class="label">Current password</span>' +
+            '<input class="input" id="me-pass0" type="password" placeholder="Current password" autocomplete="current-password"></label>' +
+          '<label class="field"><span class="label">New password</span>' +
+            '<input class="input" id="me-pass1" type="password" placeholder="New password (' + Store.PASSWORD_MIN + '+ characters)" autocomplete="new-password"></label>' +
+          '<label class="field"><span class="label">Type it again</span>' +
+            '<input class="input" id="me-pass2" type="password" placeholder="Type it again" autocomplete="new-password"></label>' +
+          '<button class="btn" id="me-pass-save">Change my password</button>' +
         '</div>' +
-        '<button class="btn" id="me-pass-save" style="margin-top:10px;">Change my password</button>' +
       '</div>';
 
     var historyCard =
@@ -1296,7 +1303,9 @@
     });
     var emailBtn = document.getElementById('me-email-save');
     if (emailBtn) emailBtn.addEventListener('click', async function () {
-      var r = await Store.changeEmail(document.getElementById('me-email').value);
+      var cur = document.getElementById('me-email-pass').value;
+      if (!cur) { toast('Type your current password first!'); return; }
+      var r = await Store.changeEmail(document.getElementById('me-email').value, cur);
       toast(r.ok
         ? 'Check the email — a grown-up can help click the confirmation link(s). 📧'
         : r.reason);
@@ -1304,10 +1313,12 @@
     });
     var passBtn = document.getElementById('me-pass-save');
     if (passBtn) passBtn.addEventListener('click', async function () {
+      var current = document.getElementById('me-pass0').value;
       var p1 = document.getElementById('me-pass1').value;
       var p2 = document.getElementById('me-pass2').value;
+      if (!current) { toast('Type your current password first!'); return; }
       if (p1 !== p2) { toast('The two passwords don’t match — try again!'); return; }
-      var r = await Store.changePassword(p1);
+      var r = await Store.changePassword(p1, current);
       if (!r.ok) { toast(r.reason); return; }
       toast('Password changed! 🔑');
       refresh();
