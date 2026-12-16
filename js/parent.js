@@ -421,9 +421,9 @@
         infoBtn('Each lesson ends with a few quick questions. Finishing one ' +
           'is planned to earn 20 DB automatically, with badges and seasons ' +
           'to collect along the way.', 'How Buck Education will work') +
-        '<img src="icons/buck.jpg?v=20261215c" alt="Buck the piggy-bank mascot" ' +
+        '<img src="icons/buck.jpg?v=20261216a" alt="Buck the piggy-bank mascot" ' +
           'style="width:120px; height:120px; object-fit:cover; border-radius:24px; ' +
-          'border:3px solid #1A1A2E; box-shadow:0 4px 0 #1A1A2E;">' +
+          'border:3px solid #12315E; box-shadow:0 4px 0 #12315E;">' +
         '<div class="card-title card-title-center" style="margin-top:12px;">🎓 Buck Education</div>' +
         '<p class="muted">🚧 Under Construction 🚧</p>' +
         '<p style="margin:0;">Learning is coming to Dada Bucks — Buck is getting the lessons ready!</p>' +
@@ -445,7 +445,7 @@
         'How to link a child') +
       '<div style="font-size:52px;">🧒</div>' +
       '<div class="card-title card-title-center">No kids linked yet</div>' +
-      '<p class="muted">Family linking code<br><strong style="color:#1A1A2E; font-size:20px;">' +
+      '<p class="muted">Family linking code<br><strong style="color:#12315E; font-size:20px;">' +
       esc((CTX.family && CTX.family.linking_code) || '••••••••') +
       '</strong></p></div>';
   }
@@ -517,12 +517,12 @@
             'for every full $100 saved.', 'About these balances') +
           '<div class="label" style="text-align:center; padding:0 44px;">' + esc(S.child.avatar) + ' ' + esc(S.child.name) + '’s Bucks</div>' +
           '<div class="big-number" style="font-size:56px;">$' + S.childBalance + ' <span style="font-size:22px;">DB</span></div>' +
-          '<p class="muted" style="margin:8px 0 0;">Earned today: <strong style="color:#1A1A2E;">$' + S.day.earnedToday + ' DB</strong></p>' +
+          '<p class="muted" style="margin:8px 0 0;">Earned today: <strong style="color:#12315E;">$' + S.day.earnedToday + ' DB</strong></p>' +
           (S.paydayReady
-            ? '<p class="muted" style="margin:4px 0 0;">💸 Pending payday: <strong style="color:#1A1A2E;">' +
+            ? '<p class="muted" style="margin:4px 0 0;">💸 Pending payday: <strong style="color:#12315E;">' +
               '$' + S.day.pending + ' DB</strong> — pays at 9 PM</p>'
             : '<p class="muted" style="margin:4px 0 0;">💸 9 PM Payday needs the small database update (see Earn tab).</p>') +
-          '<p class="muted" style="margin:4px 0 0;">🐷 Savings: <strong style="color:#1A1A2E;">$' + S.savings + ' DB</strong>' +
+          '<p class="muted" style="margin:4px 0 0;">🐷 Savings: <strong style="color:#12315E;">$' + S.savings + ' DB</strong>' +
             (S.savingsRate > 0 ? ' — growing +$' + S.savingsRate + ' DB/day' : '') + '</p>' +
         '</div>' +
       '</div>' +
@@ -537,9 +537,9 @@
             strikeBadges(S.day.strikes) +
           '</div>' +
           (S.day.forfeited
-            ? '<p style="font-weight:800; color:#dc2626; margin:12px 0 0;">Strike 3 — today’s pending payday was forfeited and earning is paused. Reset strikes in Settings → Reset to restore the forfeited Bucks and start fresh.</p>'
+            ? '<p style="font-weight:800; color:#D93A2B; margin:12px 0 0;">Strike 3 — today’s pending payday was forfeited and earning is paused. Reset strikes in Settings → Reset to restore the forfeited Bucks and start fresh.</p>'
             : (S.day.forfeitedAmount > 0
-              ? '<p style="font-weight:800; color:#dc2626; margin:12px 0 0;">' + S.day.forfeitedAmount + ' DB of today’s pending payday is still forfeited. Reset strikes in Settings → Reset to restore it.</p>'
+              ? '<p style="font-weight:800; color:#D93A2B; margin:12px 0 0;">' + S.day.forfeitedAmount + ' DB of today’s pending payday is still forfeited. Reset strikes in Settings → Reset to restore it.</p>'
               : '')) +
           '<div style="display:flex; gap:10px; flex-wrap:wrap; justify-content:center; margin-top:14px;">' +
             '<button class="btn btn-coral" id="btn-strike" ' + (S.day.strikes >= Store.MAX_STRIKES ? 'disabled' : '') + '>Add a strike</button>' +
@@ -809,7 +809,7 @@
           '<div class="card-title card-title-center">My families 🏠</div>' +
           '<p class="muted" style="text-align:center;">Each family has its own vault, tasks, treats, linking code and members. ' +
           'Everything on this page — code, requests, members below — is for the active family: ' +
-          '<strong style="color:#1A1A2E;">' + esc(activeFamilyName()) + '</strong>.</p>' +
+          '<strong style="color:#12315E;">' + esc(activeFamilyName()) + '</strong>.</p>' +
           '<div class="stack" style="gap:10px;">' + familyRows + '</div>' +
           (isAdmin
             ? '<div class="family-action">' +
@@ -914,7 +914,7 @@
     var dangerCard =
       '<div class="card card-pink" data-settings-section="security" style="text-align:center;">' +
         '<div class="card-title card-title-center">Danger zone ⚠️</div>' +
-        '<div class="label" style="margin-top:12px; color:#dc2626; text-align:center;">Reset Bucks &amp; history</div>' +
+        '<div class="label" style="margin-top:12px; color:#D93A2B; text-align:center;">Reset Bucks &amp; history</div>' +
         '<p class="muted" style="margin:6px 0 0; text-align:center;">⚠️ This wipes the family economy: the vault goes back to full' +
           (S ? ' (' + S.vaultCap + ' DB)' : '') +
           ', every child’s stash and savings go to 0, and requests, progress and history are cleared. ' +
@@ -930,8 +930,8 @@
               '<button class="btn btn-danger" id="btn-reset-all">Reset Bucks &amp; history</button>' +
             '</div>'
           : '<p class="muted" style="margin:8px 0 0; text-align:center;">Link a child first — there is nothing to reset yet.</p>') +
-        '<div style="border-top:3px dashed rgba(26,26,46,0.25); margin-top:18px;"></div>' +
-        '<div class="label" style="margin-top:14px; color:#dc2626; text-align:center;">Delete account</div>' +
+        '<div style="border-top:3px dashed rgba(18,49,94,0.25); margin-top:18px;"></div>' +
+        '<div class="label" style="margin-top:14px; color:#D93A2B; text-align:center;">Delete account</div>' +
         '<p class="muted" style="margin:6px 0 0; text-align:center;">Delete my account permanently. ' +
           (CTX.multiFamily
             ? 'The guards span every family you belong to: this is refused while you are the admin of a family with members still linked, or while kids in any of your families would be left with no grown-up — sort those families out first.'
@@ -975,10 +975,10 @@
         }).join('')
       : '<p class="muted">No family members yet.</p>';
     var removePanel = REMOVE_TARGET
-      ? '<div class="label" style="margin-top:18px; color:#dc2626;">Remove ' + esc(REMOVE_TARGET.name) + '?</div>' +
+      ? '<div class="label" style="margin-top:18px; color:#D93A2B;">Remove ' + esc(REMOVE_TARGET.name) + '?</div>' +
         '<p class="muted" style="margin:6px 0 0;">' +
         (CTX.multiFamily
-          ? 'This removes them from <strong style="color:#1A1A2E;">this family (' + esc(activeFamilyName()) + ')</strong>' +
+          ? 'This removes them from <strong style="color:#12315E;">this family (' + esc(activeFamilyName()) + ')</strong>' +
             (REMOVE_TARGET.kind === 'child' ? ' and their Bucks here return to this vault.' : '.') +
             ' Their account is deleted only if they belong to no other family — pockets and memberships elsewhere are untouched.'
           : 'This permanently deletes ' +
@@ -1023,7 +1023,7 @@
       vaultCard =
         '<div class="card card-cream" style="text-align:center;">' +
           '<div class="card-title card-title-center">The Vault — max Bucks</div>' +
-          '<p class="muted" style="text-align:center;">Your family has <strong style="color:#1A1A2E;">' + S.vaultCap + ' Dada Bucks</strong> in total — ' +
+          '<p class="muted" style="text-align:center;">Your family has <strong style="color:#12315E;">' + S.vaultCap + ' Dada Bucks</strong> in total — ' +
             S.vault + ' sitting in the vault, the rest out with your kids (spend Bucks + savings). ' +
             'Raise the max and the new Bucks appear in the vault. Lower it (down to what’s already out there) and the extra comes out of the vault.</p>' +
           (isAdmin
@@ -1064,7 +1064,7 @@
           '<p class="muted" style="text-align:center;">Change what a job pays and how often it can be done each day.' +
           (isAdmin ? ' Drag the ≡ handle to reorder — Earn and Sophia’s Ways to Earn follow the same order.' : ' Tasks the admin set up are locked — ask them to change those, and add your own below.') + '</p>' +
           '<div class="stack" style="gap:10px;">' + taskRows + '</div>' +
-          '<div class="chip editor-row" style="margin-top:12px; background:#FFF6D6;">' +
+          '<div class="chip editor-row" style="margin-top:12px; background:#FFF3D6;">' +
             '<div class="editor-head"><input class="input editor-name" id="nt-name" placeholder="New task name"></div>' +
             '<div class="editor-fields">' +
               '<input class="input num" id="nt-icon" placeholder="⭐" maxlength="4" aria-label="New task icon">' +
@@ -1104,7 +1104,7 @@
           '<p class="muted" style="text-align:center;">Change treat prices, or add new ones.' +
           (isAdmin ? '' : ' Treats the admin set up are locked — ask them to change those, and add your own below.') + '</p>' +
           '<div class="stack" style="gap:10px;">' + itemRows + '</div>' +
-          '<div class="chip editor-row" style="margin-top:12px; background:#A6EFFF;">' +
+          '<div class="chip editor-row" style="margin-top:12px; background:#CFE4FF;">' +
             '<div class="editor-head"><input class="input editor-name" id="ns-name" placeholder="New treat name"></div>' +
             '<div class="editor-fields">' +
               '<input class="input num" id="ns-icon" placeholder="🎁" maxlength="4" aria-label="New treat icon">' +
@@ -1201,7 +1201,7 @@
       '<div class="hub-group-title">Family &amp; Bucks</div>' +
       (S ? '' : '<div class="card card-cream" style="margin-bottom:12px;">' +
         '<div class="card-title">No kids linked yet 🧒</div>' +
-        '<p class="muted" style="margin:6px 0 0;">Share your linking code from <strong style="color:#1A1A2E;">Family</strong> above. ' +
+        '<p class="muted" style="margin:6px 0 0;">Share your linking code from <strong style="color:#12315E;">Family</strong> above. ' +
         'Vault, tasks, treats and history open up once a child is linked.</p></div>') +
       '<div class="hub-list">' +
         hubRow('vault', '🏦', '', 'Vault &amp; Rules',
