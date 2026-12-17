@@ -10,14 +10,17 @@
   <title>Dada Bucks — Chores done. Treats earned. No real money at risk.</title>
   <meta name="description" content="Kids earn pretend Dada Bucks for chores, save with interest, and spend on parent-approved treats. No real money, no bank, no debit card.">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png?v=20261216g">
-  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png?v=20261216g">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png?v=20261217a">
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png?v=20261217a">
   <meta name="theme-color" content="#2E6FDB">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Dada Bucks">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <link rel="stylesheet" href="css/style.css?v=20261216g">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="stylesheet" href="css/style.css?v=20261217a">
+  <link rel="prefetch" href="parent">
+  <link rel="prefetch" href="kid">
+  <script type="speculationrules">{"prerender":[{"urls":["parent","kid"],"eagerness":"moderate"}]}</script>
 </head>
 <body>
   <!-- ENTRY / LANDING / ONBOARDING — auth rendered by js/auth.js into #view:
@@ -28,7 +31,7 @@
   <header class="topbar lp-nav">
     <div class="topbar-inner lp-nav-inner">
       <a class="lp-brand" href="#top" aria-label="Dada Bucks home">
-        <img src="icons/icon-192.png?v=20261216g" alt="" width="38" height="38">
+        <img src="icons/icon-192.png?v=20261217a" alt="" width="38" height="38">
         <span class="logo-chip">Dada Bucks</span>
       </a>
       <nav class="lp-links" aria-label="Sections">
@@ -42,7 +45,7 @@
   </header>
 
   <main id="top">
-    <section id="view" class="wrap"><p class="empty-note animate-pop">Loading…</p></section>
+    <section id="view" class="wrap"><div class="skeleton-wrap" aria-label="Loading Dada Bucks"><div class="skeleton-card"><div class="skeleton-line small"></div><div class="skeleton-line big"></div><div class="skeleton-line mid"></div></div><div class="skeleton-card"><div class="skeleton-line mid"></div><div class="skeleton-line small"></div></div></div></section>
 
     <div id="marketing" hidden>
       <!-- HERO -->
@@ -73,6 +76,16 @@
           <div class="lp-bill lp-bill-5">★ 5 ★</div>
           <div class="lp-bill lp-bill-10">★ 10 ★</div>
           <div class="lp-bill lp-bill-20">★ 20 ★</div>
+        </div>
+      </section>
+
+
+      <section class="lp-section" style="padding-top:26px;">
+        <div class="install-card" id="install-card" hidden>
+          <button type="button" class="install-close" data-install-close aria-label="Dismiss install suggestion">✕</button>
+          <h2 data-install-title>📱 Install Dada Bucks</h2>
+          <p data-install-body>Add it to your home screen — full-screen, fast, and it opens even with no signal.</p>
+          <button type="button" class="btn btn-primary btn-big" data-install-action>Install the app</button>
         </div>
       </section>
 
@@ -143,7 +156,7 @@
       <!-- LEARN -->
       <section class="lp-section lp-reveal" id="learn">
         <div class="lp-learn-head">
-          <img class="lp-buck" src="icons/buck.jpg?v=20261216g" alt="Buck, the Dada Bucks piggy-bank mascot" width="120" height="120">
+          <img class="lp-buck" src="icons/buck.jpg?v=20261217a" alt="Buck, the Dada Bucks piggy-bank mascot" width="120" height="120">
           <div>
             <p class="lp-kicker lp-kicker-gold">🎓 Learn · coming soon</p>
             <h2>Buck Education</h2>
@@ -223,9 +236,10 @@
   <div id="toast-root"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js" integrity="sha384-52qrr4g2otI6DO3GY9aVkrMvpcIQmZsUFXzMF3SqV/x7cWDxfdXmNBaNj1lio1MV" crossorigin="anonymous"></script>
-  <script src="js/config.js?v=20261216g"></script>
-  <script src="js/store.js?v=20261216g"></script>
-  <script src="js/auth.js?v=20261216g"></script>
-  <script src="js/landing.js?v=20261216g"></script>
+  <script src="js/config.js?v=20261217a"></script>
+  <script src="js/store.js?v=20261217a"></script>
+  <script src="js/auth.js?v=20261217a"></script>
+  <script src="js/landing.js?v=20261217a"></script>
+  <script src="js/native.js?v=20261217a"></script>
 </body>
 </html>
