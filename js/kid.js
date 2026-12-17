@@ -317,6 +317,7 @@
     decisionShowing = true;
     var req = decisionQueue.shift();
     var approved = req.status === 'approved';
+    if (window.DadaNative) DadaNative.buzz(approved ? 'celebrate' : 'gentle');
     var lines = req.lines || [];
     var treatHtml = lines.length
       ? '<div class="decision-treats">' + lines.map(function (l) {
@@ -425,6 +426,7 @@
           (i * 0.09) + 's;">' + e + '</span>';
       }).join('') + '</div>';
     var overlay = document.createElement('div');
+    if (window.DadaNative) DadaNative.buzz('celebrate');
     overlay.className = 'decision-overlay';
     overlay.innerHTML =
       '<div class="decision-card decision-approved" role="dialog" aria-modal="true" ' +
@@ -810,7 +812,7 @@
   function renderLearning(s) {
     viewEl.innerHTML =
       '<div class="card card-yellow" style="text-align:center; padding:36px 20px;">' +
-        '<img src="icons/buck.jpg?v=20261216g" alt="Buck the piggy-bank mascot" ' +
+        '<img src="icons/buck.jpg?v=20261217a" alt="Buck the piggy-bank mascot" ' +
           'style="width:150px; height:150px; object-fit:cover; border-radius:24px; ' +
           'border:3px solid #12315E; box-shadow:0 4px 0 #12315E;">' +
         '<div class="card-title" style="margin-top:12px;">🎓 Buck Education</div>' +
@@ -1086,6 +1088,7 @@
       if (!r.ok) { toast(r.reason); return; }
       cart = {};
       removeCheckoutFloat();
+      if (window.DadaNative) DadaNative.buzz('sent');
       toast('Request sent to the grown-ups! 📬');
       refresh();
     });
