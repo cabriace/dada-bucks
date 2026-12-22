@@ -50,6 +50,9 @@
   }
 
   function setView(html, isLanding) {
+    // Any real screen auth.js renders ends the boot splash / signed-out
+    // pre-paint state set by js/boot.js.
+    document.documentElement.classList.remove('dada-booting', 'dada-signed-out');
     var marketing = document.getElementById('marketing');
     if (marketing) marketing.hidden = !isLanding;
     viewEl.classList.remove('animate-slide-in');
@@ -75,13 +78,26 @@
   }
 
   /* -------------------------------------------------------------- routing */
+  // Last-view hint for js/boot.js instant redirect next open. Only set
+  // once routing is verified here (or on parent/kid load); cleared for
+  // pending / finish-setup / signed-out so boot never guesses wrong.
+  function setLastView(view) {
+    try {
+      if (view) localStorage.setItem('dada-last-view', view);
+      else localStorage.removeItem('dada-last-view');
+      sessionStorage.removeItem('dada-boot-redirect');
+    } catch (e) {}
+  }
+
   function routeProfile(profile) {
-    if (!profile) { showFinishSetup(); return; }
-    if (profile.link_status === 'pending') { showWaiting(profile); return; }
+    if (!profile) { setLastView(null); showFinishSetup(); return; }
+    if (profile.link_status === 'pending') { setLastView(null); showWaiting(profile); return; }
     if (profile.role === 'child') {
+      setLastView('kid');
       window.location.replace('kid');
       return;
     }
+    setLastView('parent');
     window.location.replace('parent');
   }
 
@@ -102,8 +118,9 @@
     var pending = memberships.filter(function (m) {
       return m.link_status === 'pending';
     });
-    if (hasGrown) { window.location.replace('parent'); return; }
-    if (hasChild) { window.location.replace('kid'); return; }
+    if (hasGrown) { setLastView('parent'); window.location.replace('parent'); return; }
+    if (hasChild) { setLastView('kid'); window.location.replace('kid'); return; }
+    setLastView(null);
     if (pending.length) {
       showWaiting(context.profile, { pendingCount: pending.length });
       return;
@@ -190,7 +207,7 @@
     wireLandingActions();
     if (recoveryMode) { showRecovery(); return; }
     var session = await Store.getSession();
-    if (!session) { showLanding(); return; }
+    if (!session) { setLastView(null); showLanding(); return; }
     // Clean any auth tokens out of the URL bar (email-change landings).
     if (/access_token=/.test(window.location.hash || '')) {
       history.replaceState(null, '', window.location.pathname + window.location.search);
