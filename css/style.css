@@ -1135,7 +1135,7 @@ input, select { font-family: inherit; }
   html { scroll-behavior:auto; }
 }
 
-/* ------------------------------------------- native-feel pass 20261217a */
+/* ------------------------------------------- native-feel pass 20261222a */
 @view-transition { navigation: auto; }
 ::view-transition-old(root) { animation: dada-vt-out .18s ease both; }
 ::view-transition-new(root) { animation: dada-vt-in .24s ease both; }
@@ -1187,3 +1187,24 @@ button:active, a.btn:active, .tab-btn:active, .lp-age-tab:active,
   ::view-transition-old(root), ::view-transition-new(root),
   .skeleton-line { animation: none; }
 }
+
+/* boot states (js/boot.js) — mirrored inline in index.html head */
+.boot-splash { display: none; }
+html.dada-booting .lp-nav, html.dada-booting #view,
+html.dada-booting #marketing { display: none !important; }
+html.dada-booting .boot-splash {
+  display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 16px; min-height: 78vh;
+  text-align: center; color: #fff; padding: 24px;
+}
+.boot-splash img { border-radius: 24px; border: 3px solid #12315E; box-shadow: 0 8px 0 #12315E; }
+.boot-splash p { margin: 0; font-size: 22px; font-weight: 900; }
+.boot-spinner {
+  width: 42px; height: 42px; border-radius: 50%;
+  border: 6px solid rgba(255,255,255,.35); border-top-color: #FFAA00;
+  animation: dada-boot-spin .8s linear infinite;
+}
+@keyframes dada-boot-spin { to { transform: rotate(360deg); } }
+html.dada-signed-out #view { display: none; }
+html.dada-signed-out #marketing { display: block !important; }
+@media (prefers-reduced-motion: reduce) { .boot-spinner { animation: none; } }
