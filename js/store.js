@@ -804,6 +804,11 @@
   async function signOut() {
     await sb.auth.signOut();
     ctx = null;
+    // No instant-redirect hint for the next (signed-out) open.
+    try {
+      window.localStorage.removeItem('dada-last-view');
+      window.sessionStorage.removeItem('dada-boot-redirect');
+    } catch (e) {}
   }
 
   /**
@@ -1050,6 +1055,11 @@
     if (rpc.error) return fail(errMsg(rpc.error, 'Could not delete this account.'));
     try { await sb.auth.signOut(); } catch (e) {}
     ctx = null;
+    // No instant-redirect hint for the next (signed-out) open.
+    try {
+      window.localStorage.removeItem('dada-last-view');
+      window.sessionStorage.removeItem('dada-boot-redirect');
+    } catch (e) {}
     return { ok: true };
   }
 
