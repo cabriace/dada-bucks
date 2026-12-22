@@ -10,14 +10,34 @@
   <title>Dada Bucks — Chores done. Treats earned. No real money at risk.</title>
   <meta name="description" content="Kids earn pretend Dada Bucks for chores, save with interest, and spend on parent-approved treats. No real money, no bank, no debit card.">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png?v=20261217a">
-  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png?v=20261217a">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png?v=20261222a">
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png?v=20261222a">
   <meta name="theme-color" content="#2E6FDB">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Dada Bucks">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <link rel="stylesheet" href="css/style.css?v=20261217a">
+  <link rel="preconnect" href="https://kswbnliwvyhojtadrcxq.supabase.co" crossorigin>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <!-- Instant boot routing: blocking, pre-paint. Signed-in visitors go
+       straight to their last view (or a branded splash) instead of
+       flashing the landing nav + skeleton. See js/boot.js. -->
+  <script src="js/boot.js?v=20261222a"></script>
+  <style>
+    /* Critical boot states (inline so a stale cached style.css can't
+       resurrect the login flash). Mirrored at the end of css/style.css. */
+    .boot-splash{display:none}
+    html.dada-booting .lp-nav,html.dada-booting #view,html.dada-booting #marketing{display:none!important}
+    html.dada-booting .boot-splash{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;min-height:78vh;text-align:center;color:#fff;padding:24px}
+    .boot-splash img{border-radius:24px;border:3px solid #12315E;box-shadow:0 8px 0 #12315E}
+    .boot-splash p{margin:0;font-size:22px;font-weight:900}
+    .boot-spinner{width:42px;height:42px;border-radius:50%;border:6px solid rgba(255,255,255,.35);border-top-color:#FFAA00;animation:dada-boot-spin .8s linear infinite}
+    @keyframes dada-boot-spin{to{transform:rotate(360deg)}}
+    html.dada-signed-out #view{display:none}
+    html.dada-signed-out #marketing{display:block!important}
+    @media (prefers-reduced-motion:reduce){.boot-spinner{animation:none}}
+  </style>
+  <link rel="stylesheet" href="css/style.css?v=20261222a">
   <link rel="prefetch" href="parent">
   <link rel="prefetch" href="kid">
   <script type="speculationrules">{"prerender":[{"urls":["parent","kid"],"eagerness":"moderate"}]}</script>
@@ -28,10 +48,15 @@
        take precedence; signed-out visitors get the marketing page below
        (#marketing, revealed only by showLanding) with Log in / Get started
        wired into the same sign-in / create-account flows. -->
+  <div class="boot-splash" role="status" aria-label="Opening Dada Bucks">
+    <img src="icons/icon-192.png?v=20261222a" alt="" width="96" height="96">
+    <p>Opening Dada Bucks…</p>
+    <div class="boot-spinner" aria-hidden="true"></div>
+  </div>
   <header class="topbar lp-nav">
     <div class="topbar-inner lp-nav-inner">
       <a class="lp-brand" href="#top" aria-label="Dada Bucks home">
-        <img src="icons/icon-192.png?v=20261217a" alt="" width="38" height="38">
+        <img src="icons/icon-192.png?v=20261222a" alt="" width="38" height="38">
         <span class="logo-chip">Dada Bucks</span>
       </a>
       <nav class="lp-links" aria-label="Sections">
@@ -156,7 +181,7 @@
       <!-- LEARN -->
       <section class="lp-section lp-reveal" id="learn">
         <div class="lp-learn-head">
-          <img class="lp-buck" src="icons/buck.jpg?v=20261217a" alt="Buck, the Dada Bucks piggy-bank mascot" width="120" height="120">
+          <img class="lp-buck" src="icons/buck.jpg?v=20261222a" alt="Buck, the Dada Bucks piggy-bank mascot" width="120" height="120">
           <div>
             <p class="lp-kicker lp-kicker-gold">🎓 Learn · coming soon</p>
             <h2>Buck Education</h2>
@@ -236,10 +261,10 @@
   <div id="toast-root"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js" integrity="sha384-52qrr4g2otI6DO3GY9aVkrMvpcIQmZsUFXzMF3SqV/x7cWDxfdXmNBaNj1lio1MV" crossorigin="anonymous"></script>
-  <script src="js/config.js?v=20261217a"></script>
-  <script src="js/store.js?v=20261217a"></script>
-  <script src="js/auth.js?v=20261217a"></script>
-  <script src="js/landing.js?v=20261217a"></script>
-  <script src="js/native.js?v=20261217a"></script>
+  <script src="js/config.js?v=20261222a"></script>
+  <script src="js/store.js?v=20261222a"></script>
+  <script src="js/auth.js?v=20261222a"></script>
+  <script src="js/landing.js?v=20261222a"></script>
+  <script src="js/native.js?v=20261222a"></script>
 </body>
 </html>
