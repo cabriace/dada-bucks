@@ -4,7 +4,7 @@
    revalidate. Cross-origin requests (Supabase API/auth/realtime, fonts,
    CDN) are NEVER intercepted or cached. */
 'use strict';
-var VERSION = '20261217a';
+var VERSION = '20261222a';
 var CACHE = 'dada-shell-' + VERSION;
 var SHELL = [
   './', 'parent', 'kid', 'privacy', 'terms',
@@ -12,6 +12,7 @@ var SHELL = [
   'js/config.js?v=' + VERSION,
   'js/store.js?v=' + VERSION,
   'js/native.js?v=' + VERSION,
+  'js/boot.js?v=' + VERSION,
   'js/auth.js?v=' + VERSION,
   'js/landing.js?v=' + VERSION,
   'js/parent.js?v=' + VERSION,
